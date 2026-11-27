@@ -341,7 +341,7 @@ describe('ShiftModal mobile layout contract', () => {
       if (originalMatchMedia) {
         Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia });
       } else {
-        delete (window as Window & { matchMedia?: typeof window.matchMedia }).matchMedia;
+        Reflect.deleteProperty(window, 'matchMedia');
       }
     }
   });
