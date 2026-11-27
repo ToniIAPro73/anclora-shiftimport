@@ -311,6 +311,41 @@ describe('ShiftModal mobile layout contract', () => {
     }
   });
 
+  it('uses a 24-hour numeric entry on touch devices instead of the clipped native time picker', async () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true, media: '(pointer: coarse)', addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    const onSave = vi.fn();
+    try {
+      renderForm({ onSave });
+      await waitFor(() => expect(document.querySelectorAll('input[data-mobile-time="true"]')).toHaveLength(2));
+      const [start, end] = Array.from(document.querySelectorAll('input[data-mobile-time="true"]')) as HTMLInputElement[];
+      expect(start.type).toBe('text');
+      expect(start.inputMode).toBe('numeric');
+
+      fireEvent.change(start, { target: { value: '2569' } });
+      fireEvent.click(document.querySelector('.shift-modal__confirm') as HTMLElement);
+      expect(onSave).not.toHaveBeenCalled();
+      expect(screen.getByTestId('shift-modal-time-error')).toBeVisible();
+
+      fireEvent.change(start, { target: { value: '0730' } });
+      fireEvent.change(end, { target: { value: '1545' } });
+      expect(start.value).toBe('07:30');
+      expect(end.value).toBe('15:45');
+      fireEvent.click(document.querySelector('.shift-modal__confirm') as HTMLElement);
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ startTime: '07:30', endTime: '15:45' }));
+    } finally {
+      cleanup();
+      if (originalMatchMedia) {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia });
+      } else {
+        delete (window as Window & { matchMedia?: typeof window.matchMedia }).matchMedia;
+      }
+    }
+  });
+
   it('keeps both time fields in a wrapping grid that can fall back to one column', () => {
     renderForm();
     const times = document.querySelector('.shift-modal__times');

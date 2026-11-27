@@ -233,7 +233,7 @@ export const MonthGrid = ({
   };
 
   return (
-    <div className="month-grid-shell">
+    <div className={`month-grid-shell${cells.length / 7 === 6 ? ' month-grid-shell--six-weeks' : ''}`} data-week-count={cells.length / 7}>
       <div className="month-grid-root">
         <div className="month-weekdays-row">
           {weekdayLabels.map((label, index) => (

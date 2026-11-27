@@ -55,6 +55,17 @@ function renderGrid({
 }
 
 describe('MonthGrid week-start policy', () => {
+  it('marks November 2026 as six weeks while October 2026 keeps the five-week layout', () => {
+    const november = renderGrid({ year: 2026, month: 10 });
+    expect(november.container.querySelector('.month-grid-shell')).toHaveAttribute('data-week-count', '6');
+    expect(november.container.querySelector('.month-grid-shell')).toHaveClass('month-grid-shell--six-weeks');
+
+    cleanup();
+    const october = renderGrid({ year: 2026, month: 9 });
+    expect(october.container.querySelector('.month-grid-shell')).toHaveAttribute('data-week-count', '5');
+    expect(october.container.querySelector('.month-grid-shell')).not.toHaveClass('month-grid-shell--six-weeks');
+  });
+
   it('es-ES: weekday header row reads L M X J V S D (Monday-first)', () => {
     renderGrid({ locale: 'es' });
     const headers = document.querySelectorAll('.month-weekday-cell');

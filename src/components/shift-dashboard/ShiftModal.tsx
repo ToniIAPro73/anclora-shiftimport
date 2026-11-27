@@ -1,7 +1,7 @@
 import { useId, useState, useEffect } from 'react';
 import { Shift } from '../../lib/types';
 import { getShiftType, normalizeShiftTypeLabel, preserveShiftTimesOnTypeChange } from '../../lib/shifts';
-import { getShiftTypes } from '../../lib/shift-types';
+import { getShiftTypes, getShiftTypeSemantics } from '../../lib/shift-types';
 import { translateShiftTypeLabel } from '../../lib/i18n';
 import { useI18n } from '../../lib/use-i18n';
 import { Trash2, Save, CheckCircle2 } from 'lucide-react';
@@ -10,6 +10,13 @@ import { getOperationalDate } from '../../lib/operational-date';
 import { ModalShell } from '../ui/ModalShell';
 import { acknowledgeRemoteShift } from '../../lib/remote';
 import type { Role } from '../../lib/session';
+import { useMediaQuery } from '../../lib/use-media-query';
+
+const is24HourTime = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+const formatMobileTime = (value: string): string => {
+  const digits = value.replace(/\D/g, '').slice(0, 4);
+  return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
+};
 
 interface ShiftModalProps {
   isOpen: boolean;
@@ -46,6 +53,7 @@ export const ShiftModal = ({
   feedback = null,
 }: ShiftModalProps) => {
   const { locale, t } = useI18n();
+  const useMobileTimeEntry = useMediaQuery('(pointer: coarse)');
   const fieldId = useId();
   const shiftTypeOptions = getShiftTypes().map((type) => ({ value: type.label, label: translateShiftTypeLabel(type.id, locale, type.label) }));
   const [formData, setFormData] = useState<Shift>({
@@ -65,8 +73,10 @@ export const ShiftModal = ({
 
   const [ackStatus, setAckStatus] = useState<'PENDING' | 'ACKNOWLEDGED'>('PENDING');
   const [ackAction, setAckAction] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
+  const [timeValidationError, setTimeValidationError] = useState(false);
 
   useEffect(() => {
+    setTimeValidationError(false);
     if (editingShift) {
       setFormData({
         ...editingShift,
@@ -205,6 +215,25 @@ export const ShiftModal = ({
     );
   }
 
+  const updateTime = (field: 'startTime' | 'endTime', value: string) => {
+    const nextValue = useMobileTimeEntry ? formatMobileTime(value) : value;
+    setFormData((current) => ({ ...current, [field]: nextValue }));
+    if (is24HourTime(field === 'startTime' ? nextValue : formData.startTime)
+      && is24HourTime(field === 'endTime' ? nextValue : formData.endTime)) {
+      setTimeValidationError(false);
+    }
+  };
+
+  const handleSave = () => {
+    if (getShiftTypeSemantics(formData.location).timed
+      && (!is24HourTime(formData.startTime) || !is24HourTime(formData.endTime))) {
+      setTimeValidationError(true);
+      return;
+    }
+    setTimeValidationError(false);
+    onSave(formData);
+  };
+
   const fieldLabelStyle = { display: 'block', fontSize: '0.75rem', fontWeight: '700', marginBottom: 'var(--space-xs)', textTransform: 'uppercase', color: 'var(--color-accent)' } as const;
 
   return (
@@ -226,7 +255,7 @@ export const ShiftModal = ({
             disabled={isSaving}
             aria-busy={isSaving}
             style={{ cursor: isSaving ? 'wait' : undefined }}
-            onClick={() => { if (!isSaving) onSave(formData); }}
+            onClick={() => { if (!isSaving) handleSave(); }}
           >
             <Save size={18} aria-hidden="true" /> <span aria-live="polite">{isSaving ? t('shiftModal.working') : t('shiftModal.confirm')}</span>
           </button>
@@ -268,10 +297,16 @@ export const ShiftModal = ({
               </label>
               <input
                 id={`${fieldId}-start`}
-                type="time"
+                type={useMobileTimeEntry ? 'text' : 'time'}
                 className="modal-input"
                 value={formData.startTime}
-                onChange={e => setFormData({...formData, startTime: e.target.value})}
+                inputMode={useMobileTimeEntry ? 'numeric' : undefined}
+                placeholder={useMobileTimeEntry ? 'HH:MM' : undefined}
+                maxLength={useMobileTimeEntry ? 5 : undefined}
+                pattern={useMobileTimeEntry ? '([01][0-9]|2[0-3]):[0-5][0-9]' : undefined}
+                data-mobile-time={useMobileTimeEntry || undefined}
+                onFocus={useMobileTimeEntry ? (event) => event.currentTarget.select() : undefined}
+                onChange={e => updateTime('startTime', e.target.value)}
               />
             </div>
             <div>
@@ -280,12 +315,23 @@ export const ShiftModal = ({
               </label>
               <input
                 id={`${fieldId}-end`}
-                type="time"
+                type={useMobileTimeEntry ? 'text' : 'time'}
                 className="modal-input"
                 value={formData.endTime}
-                onChange={e => setFormData({...formData, endTime: e.target.value})}
+                inputMode={useMobileTimeEntry ? 'numeric' : undefined}
+                placeholder={useMobileTimeEntry ? 'HH:MM' : undefined}
+                maxLength={useMobileTimeEntry ? 5 : undefined}
+                pattern={useMobileTimeEntry ? '([01][0-9]|2[0-3]):[0-5][0-9]' : undefined}
+                data-mobile-time={useMobileTimeEntry || undefined}
+                onFocus={useMobileTimeEntry ? (event) => event.currentTarget.select() : undefined}
+                onChange={e => updateTime('endTime', e.target.value)}
               />
             </div>
+            {timeValidationError && (
+              <p className="shift-modal__feedback" role="alert" data-testid="shift-modal-time-error">
+                {locale === 'es' ? 'Introduce ambas horas en formato 24 h (HH:MM).' : 'Enter both times in 24-hour format (HH:MM).'}
+              </p>
+            )}
           </div>
 
           <div>

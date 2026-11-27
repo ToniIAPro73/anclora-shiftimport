@@ -232,6 +232,9 @@
   /* The drawer is a temporary overlay: it never renders the desktop collapsed state (the shell also drops `is-collapsed` here) nor its toggle. */
   .app-shell__collapse { display: none; }
   .app-shell__sidebar.ac-drawer { padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); overscroll-behavior: contain; }
+  /* Keep the active item's right edge clear of overlay scrollbars (common on
+     Android), which do not reserve layout width even with thin styling. */
+  .app-shell__nav { padding-right: 10px; }
   .app-shell__mobile-backdrop { position: fixed; z-index: calc(var(--layer-drawer) - 1); inset: 0; background: var(--color-bg-overlay); }
   .app-shell.is-drawer-open .app-shell__mobile-backdrop { display: block; }
   .app-shell .app-shell__mobile-menu { display: grid; place-items: center; }
