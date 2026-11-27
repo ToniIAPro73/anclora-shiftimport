@@ -152,8 +152,12 @@ LOCAL_DATABASE_SCOPE=production
 MIGRATION_SYSTEM=Custom forward-only SQL runner (db/migrate.mjs tracking _migrations)
 MIGRATION_STRATEGY=CUSTOM_FORWARD_ONLY
 MIGRATION_DIRECTORY=./db/migrations
-MIGRATION_RUNNER=npm run db:migrate (scripts/qa/db-migrate-runtime.mjs loads credentials from the Vercel project env vars (scope development, see section 0) -> Neon Production main; does not load repo .env.local)
+MIGRATION_RUNNER=npm run db:migrate (scripts/qa/db-migrate-runtime.mjs loads credentials from the Vercel project env vars (scope development, see section 0) -> Neon Production main; applies pending migrations)
 MIGRATION_STATUS_CHECK=npm run db:migrate:status (same production-backed runtime; strictly read-only; does not load repo .env.local)
+MIGRATION_RUNNER_WORKFLOW=.github/workflows/production-migrations.yml
+MIGRATION_ENVIRONMENT=production-migrations
+MIGRATION_ATTESTATION_RUNNER=node db/migrate.mjs --status (read-only ledger and schema verification)
+DATABASE_TARGET_FINGERPRINT=sha256:13ccddf514334e204fcce283597b8cdf8ca11d19581e936edbbe1dd1bef4d96f
 
 SCHEMA_CHANGES_ALLOWED=true
 PRODUCTION_MIGRATIONS_ALLOWED=true
@@ -375,6 +379,11 @@ manifest override generic agent defaults or home-directory agent policies.
 
 MIGRATION_SYSTEM=Custom forward-only SQL runner (db/migrate.mjs tracking _migrations)
 MIGRATION_STRATEGY=CUSTOM_FORWARD_ONLY
+MIGRATION_DIRECTORY=./db/migrations
+MIGRATION_RUNNER_WORKFLOW=.github/workflows/production-migrations.yml
+MIGRATION_ENVIRONMENT=production-migrations
+MIGRATION_ATTESTATION_RUNNER=node db/migrate.mjs --status (read-only ledger and schema verification)
+DATABASE_TARGET_FINGERPRINT=sha256:13ccddf514334e204fcce283597b8cdf8ca11d19581e936edbbe1dd1bef4d96f
 PRODUCTION_MIGRATIONS_ALLOWED=true
 MIGRATION_CONFIRMATION_REQUIRED=false
 BACKWARD_COMPATIBILITY_PREFERRED=true

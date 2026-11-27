@@ -73,6 +73,13 @@ Decisiones de producto (PD) se registran en `sdd/`. ED → AOS `MASTER_DECISIONS
 
 Revisar nuevas versiones de AOS al inicio de cada fase de producto (Phase 1, Phase 2, …) o cuando lo indique `CURRENT_STATE.md`.
 
+## Adopción de D-2026-0055 — Migration-Safe Promotion Gate
+
+- D-2026-0055 está adoptada para ShiftImport mediante `.github/workflows/production-migrations.yml` y el emisor canónico adaptado a su runner PostgreSQL.
+- La atestación consulta exclusivamente el ledger `_migrations` y exige que `node db/migrate.mjs --status` verifique `UP_TO_DATE`, checksums, continuidad y materialización del esquema. Este workflow no ejecuta migraciones, DDL ni escrituras de datos.
+- El contrato de runtime declara el workflow protegido, Environment, runner de solo lectura y fingerprint no secreto derivado del destino canónico.
+- **Activación GitHub pendiente:** crear/configurar el Environment `production-migrations` con revisor requerido `ToniIAPro73`, rama permitida `development` y secret de Environment `DATABASE_URL` apuntando a Neon `main` sin pooler. La identidad se valida por endpoint canónico y fingerprint; no se requiere una API key de Neon. Hasta entonces, la atestación protegida y la promoción siguen bloqueadas.
+
 ## Historial de adopción
 
 | Fecha | AOS Version | Cambio | Owner |
@@ -84,6 +91,7 @@ Revisar nuevas versiones de AOS al inicio de cada fase de producto (Phase 1, Pha
 | 2026-09-06 | 0.2.0 | Revisión P5.3: onboarding plan-aware, OWNER válido sin ADMIN/Employee/áreas y decisiones PD registradas | Codex |
 | 2026-09-25 | v2.0 | Adopción de política canónica de QA proporcional, cadencia de puertas por lotes (BATCHED) y modelo de overrides explícitos. | ToniIAPro73 |
 | 2026-09-25 | v2.1 | Adopción de economía adaptativa (CAVEMAN_MODE=AUTO) y endurecimiento FAST QA (sin suites completas por defecto, mínimo suficiente, detención ante evidencia suficiente). | ToniIAPro73 |
+| 2026-11-27 | D-2026-0055 | Runner de atestación Migration-Safe integrado con verificación read-only del ledger ShiftImport; activación del Environment de GitHub pendiente. | Codex |
 
 ## Documentos relacionados
 

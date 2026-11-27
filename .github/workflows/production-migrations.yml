@@ -1,0 +1,149 @@
+name: Database Ledger Attestation / Production
+
+# AOS Canonical Protected Migration Runner
+# Verifies the existing ShiftImport migration ledger under the protected GitHub
+# Environment. This workflow is read-only: it never applies migrations or DDL.
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: "Exact commit SHA validated on development to attest"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: production-migrations-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate read-only ledger candidate
+    runs-on: ubuntu-latest
+    outputs:
+      candidate_sha: ${{ steps.resolve.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate approvals, inputs, and candidate SHA
+        id: resolve
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::candidate_sha must be full 40-hex SHA"; exit 1; }
+          if [ -f scripts/release/validate-candidate.sh ]; then
+            bash scripts/release/validate-candidate.sh "$CANDIDATE_SHA"
+          else
+            git fetch origin development
+            git merge-base --is-ancestor "$CANDIDATE_SHA" origin/development \
+              || { echo "::error::candidate_sha is not contained in origin/development"; exit 1; }
+          fi
+          git fetch origin production
+          git diff --quiet origin/production "$CANDIDATE_SHA" -- db/migrations \
+            || { echo "::error::candidate changes db/migrations relative to production; read-only attestation is not authorized for that candidate."; exit 1; }
+          echo "candidate_sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+
+  attest:
+    name: Verify and attest production migration ledger (read-only)
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production-migrations
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.candidate_sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Mask database credentials and verify canonical connection
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            const raw = process.env.DATABASE_URL ?? "";
+            if (raw) console.log("::add-mask::" + raw);
+            const u = new URL(raw);
+            if (!/^postgres(ql)?:$/.test(u.protocol) || u.hostname.includes("-pooler") ||
+                !u.hostname.startsWith("ep-lingering-dew-b1atfd0w.") || !u.hostname.endsWith(".neon.tech") ||
+                u.pathname !== "/neondb") {
+              throw new Error("DATABASE_URL is not the contracted unpooled Neon main endpoint");
+            }
+            for (const v of [u.hostname, decodeURIComponent(u.username), decodeURIComponent(u.password), u.pathname.slice(1)]) {
+              if (v && v.length >= 3) console.log("::add-mask::" + v);
+            }
+          '
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          if [ -f package.json ]; then
+            npm ci
+          else
+            echo "::error::No package manifest found for the ShiftImport read-only migration runner."
+            exit 1
+          fi
+
+      - name: Install PostgreSQL client for read-only ledger evidence
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y postgresql-client
+
+      - name: Verify canonical Neon target and migration ledger (read-only)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          status="$(node db/migrate.mjs --status)"
+          printf '%s\n' "$status"
+          grep -Fx "Result: UP_TO_DATE" <<<"$status"
+
+      - name: Verify post-migration ledger and emit MigrationAttestationV1
+        id: attest
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.validate.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          dep_id="$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$CANDIDATE_SHA&environment=production-migrations" \
+            --jq '.[0].id // empty' 2>/dev/null || true)"
+          approvers="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq '[.[] | select(.state == "approved") | .user.login] | unique | join(",")' 2>/dev/null || true)"
+          node scripts/release/emit-migration-attestation.mjs \
+            --repo-root . \
+            --output migration-attestation.json \
+            --candidate-sha "$CANDIDATE_SHA" \
+            --deployment-id "$dep_id" \
+            --approved-by "$approvers"
+
+      - name: Upload immutable MigrationAttestationV1 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-attestation
+          path: |
+            migration-attestation.json
+            migration-attestation.json.sha256
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Generate Sigstore build provenance attestation when supported
+        if: ${{ vars.AOS_ENABLE_SIGSTORE_ATTESTATION != 'false' }}
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: migration-attestation.json
