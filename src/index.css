@@ -3418,6 +3418,237 @@ select:disabled {
   }
 }
 
+/* Responsive equivalent for Android's browser-owned time sheet: its native
+ * footer is outside the page CSS, so the mobile picker owns the full control. */
+.shift-time-picker__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.shift-time-picker__trigger-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.shift-time-picker__trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.modal-content.shift-time-picker__dialog {
+  padding: var(--space-lg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.modal-content.shift-time-picker__dialog > div:last-child {
+  position: sticky;
+  bottom: calc(-1 * var(--space-lg));
+  z-index: 1;
+  margin: 10px calc(-1 * var(--space-lg)) calc(-1 * var(--space-lg));
+  padding: 10px var(--space-lg) max(8px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--glass-border);
+  background: var(--gradient-primary);
+}
+
+.shift-time-picker {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.shift-time-picker__display {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--text-primary);
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.shift-time-picker__display button {
+  min-width: 58px;
+  min-height: 46px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.shift-time-picker__display button.is-active {
+  background: var(--color-accent);
+  color: var(--color-bg);
+}
+
+.shift-time-picker__clock {
+  position: relative;
+  width: min(100%, 296px);
+  aspect-ratio: 1;
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  background: var(--panel-muted-bg);
+  touch-action: manipulation;
+}
+
+.shift-time-picker__hand {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.shift-time-picker__hand line,
+.shift-time-picker__hand circle {
+  stroke: var(--color-accent);
+  fill: var(--color-accent);
+  stroke-width: 0.8;
+}
+
+.shift-time-picker__hand .shift-time-picker__hub {
+  fill: var(--text-primary);
+  stroke: none;
+}
+
+.shift-time-picker__clock-value {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.shift-time-picker__clock-value.is-active {
+  background: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 800;
+}
+
+.shift-time-picker__keyboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: var(--space-sm);
+  width: 100%;
+  min-height: 190px;
+  padding: var(--space-md) 0;
+}
+
+.shift-time-picker__keyboard > div {
+  min-width: 0;
+}
+
+.shift-time-picker__keyboard label {
+  display: block;
+  margin-bottom: var(--space-xs);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.shift-time-picker__keyboard input {
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  box-sizing: border-box;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.shift-time-picker__keyboard input:focus-visible,
+.shift-time-picker__clock-value:focus-visible,
+.shift-time-picker__display button:focus-visible,
+.shift-time-picker__action:focus-visible,
+.shift-time-picker__trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.shift-time-picker__error {
+  width: 100%;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.shift-time-picker__actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-sm);
+  width: 100%;
+}
+
+.shift-time-picker__action {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: var(--panel-muted-bg);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.shift-time-picker__clear {
+  color: var(--color-accent);
+}
+
+.shift-time-picker__cancel {
+  color: var(--text-primary);
+}
+
+.shift-time-picker__set {
+  border-color: transparent;
+}
+
+@media (max-height: 540px) {
+  .shift-time-picker__clock {
+    width: min(100%, 240px);
+  }
+
+  .shift-time-picker__keyboard {
+    min-height: 120px;
+    padding-block: var(--space-xs);
+  }
+
+  .shift-time-picker__display button {
+    min-height: 40px;
+  }
+}
+
 .modal-select-trigger {
   width: 100%;
   min-height: 44px;

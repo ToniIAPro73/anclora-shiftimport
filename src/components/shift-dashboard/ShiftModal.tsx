@@ -11,12 +11,9 @@ import { ModalShell } from '../ui/ModalShell';
 import { acknowledgeRemoteShift } from '../../lib/remote';
 import type { Role } from '../../lib/session';
 import { useMediaQuery } from '../../lib/use-media-query';
+import { ShiftTimePicker } from './ShiftTimePicker';
 
 const is24HourTime = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-const formatMobileTime = (value: string): string => {
-  const digits = value.replace(/\D/g, '').slice(0, 4);
-  return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
-};
 
 interface ShiftModalProps {
   isOpen: boolean;
@@ -216,7 +213,7 @@ export const ShiftModal = ({
   }
 
   const updateTime = (field: 'startTime' | 'endTime', value: string) => {
-    const nextValue = useMobileTimeEntry ? formatMobileTime(value) : value;
+    const nextValue = value;
     setFormData((current) => ({ ...current, [field]: nextValue }));
     if (is24HourTime(field === 'startTime' ? nextValue : formData.startTime)
       && is24HourTime(field === 'endTime' ? nextValue : formData.endTime)) {
@@ -295,37 +292,67 @@ export const ShiftModal = ({
               <label htmlFor={`${fieldId}-start`} style={fieldLabelStyle}>
                 {t('shiftModal.startLabel')}
               </label>
-              <input
-                id={`${fieldId}-start`}
-                type={useMobileTimeEntry ? 'text' : 'time'}
-                className="modal-input"
-                value={formData.startTime}
-                inputMode={useMobileTimeEntry ? 'numeric' : undefined}
-                placeholder={useMobileTimeEntry ? 'HH:MM' : undefined}
-                maxLength={useMobileTimeEntry ? 5 : undefined}
-                pattern={useMobileTimeEntry ? '([01][0-9]|2[0-3]):[0-5][0-9]' : undefined}
-                data-mobile-time={useMobileTimeEntry || undefined}
-                onFocus={useMobileTimeEntry ? (event) => event.currentTarget.select() : undefined}
-                onChange={e => updateTime('startTime', e.target.value)}
-              />
+              {useMobileTimeEntry ? (
+                <ShiftTimePicker
+                  id={`${fieldId}-start`}
+                  label={t('shiftModal.startLabel')}
+                  value={formData.startTime}
+                  disabled={isSaving}
+                  onChange={(value) => updateTime('startTime', value)}
+                  labels={{
+                    open: t('shiftModal.timePickerOpen'),
+                    clock: t('shiftModal.timePickerClock'),
+                    keyboard: t('shiftModal.timePickerKeyboard'),
+                    hour: t('shiftModal.timePickerHour'),
+                    minute: t('shiftModal.timePickerMinute'),
+                    clear: t('shiftModal.timePickerClear'),
+                    cancel: t('common.cancel'),
+                    set: t('shiftModal.timePickerSet'),
+                    invalid: t('shiftModal.timePickerInvalid'),
+                  }}
+                />
+              ) : (
+                <input
+                  id={`${fieldId}-start`}
+                  type="time"
+                  className="modal-input"
+                  value={formData.startTime}
+                  onChange={e => updateTime('startTime', e.target.value)}
+                />
+              )}
             </div>
             <div>
               <label htmlFor={`${fieldId}-end`} style={fieldLabelStyle}>
                 {t('shiftModal.endLabel')}
               </label>
-              <input
-                id={`${fieldId}-end`}
-                type={useMobileTimeEntry ? 'text' : 'time'}
-                className="modal-input"
-                value={formData.endTime}
-                inputMode={useMobileTimeEntry ? 'numeric' : undefined}
-                placeholder={useMobileTimeEntry ? 'HH:MM' : undefined}
-                maxLength={useMobileTimeEntry ? 5 : undefined}
-                pattern={useMobileTimeEntry ? '([01][0-9]|2[0-3]):[0-5][0-9]' : undefined}
-                data-mobile-time={useMobileTimeEntry || undefined}
-                onFocus={useMobileTimeEntry ? (event) => event.currentTarget.select() : undefined}
-                onChange={e => updateTime('endTime', e.target.value)}
-              />
+              {useMobileTimeEntry ? (
+                <ShiftTimePicker
+                  id={`${fieldId}-end`}
+                  label={t('shiftModal.endLabel')}
+                  value={formData.endTime}
+                  disabled={isSaving}
+                  onChange={(value) => updateTime('endTime', value)}
+                  labels={{
+                    open: t('shiftModal.timePickerOpen'),
+                    clock: t('shiftModal.timePickerClock'),
+                    keyboard: t('shiftModal.timePickerKeyboard'),
+                    hour: t('shiftModal.timePickerHour'),
+                    minute: t('shiftModal.timePickerMinute'),
+                    clear: t('shiftModal.timePickerClear'),
+                    cancel: t('common.cancel'),
+                    set: t('shiftModal.timePickerSet'),
+                    invalid: t('shiftModal.timePickerInvalid'),
+                  }}
+                />
+              ) : (
+                <input
+                  id={`${fieldId}-end`}
+                  type="time"
+                  className="modal-input"
+                  value={formData.endTime}
+                  onChange={e => updateTime('endTime', e.target.value)}
+                />
+              )}
             </div>
             {timeValidationError && (
               <p className="shift-modal__feedback" role="alert" data-testid="shift-modal-time-error">

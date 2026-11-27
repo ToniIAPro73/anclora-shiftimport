@@ -311,7 +311,7 @@ describe('ShiftModal mobile layout contract', () => {
     }
   });
 
-  it('uses a 24-hour numeric entry on touch devices instead of the clipped native time picker', async () => {
+  it('uses the responsive 24-hour clock and keyboard selector on touch devices for both fields', async () => {
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
@@ -320,22 +320,77 @@ describe('ShiftModal mobile layout contract', () => {
     const onSave = vi.fn();
     try {
       renderForm({ onSave });
-      await waitFor(() => expect(document.querySelectorAll('input[data-mobile-time="true"]')).toHaveLength(2));
-      const [start, end] = Array.from(document.querySelectorAll('input[data-mobile-time="true"]')) as HTMLInputElement[];
-      expect(start.type).toBe('text');
-      expect(start.inputMode).toBe('numeric');
+      const start = await screen.findByTestId(/-start-trigger$/);
+      const end = await screen.findByTestId(/-end-trigger$/);
+      expect(document.querySelectorAll('.shift-time-picker__trigger')).toHaveLength(2);
+      expect(document.querySelectorAll('.shift-modal__times input[type="text"]')).toHaveLength(0);
 
-      fireEvent.change(start, { target: { value: '2569' } });
-      fireEvent.click(document.querySelector('.shift-modal__confirm') as HTMLElement);
-      expect(onSave).not.toHaveBeenCalled();
-      expect(screen.getByTestId('shift-modal-time-error')).toBeVisible();
+      fireEvent.click(start);
+      expect(screen.getByRole('group', { name: 'Reloj, Hora' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Hora 23' })).toBeVisible();
+      for (const label of ['Teclado', 'Borrar', 'Cancelar', 'Establecer']) {
+        expect(screen.getByRole('button', { name: label })).toBeVisible();
+      }
 
-      fireEvent.change(start, { target: { value: '0730' } });
-      fireEvent.change(end, { target: { value: '1545' } });
-      expect(start.value).toBe('07:30');
-      expect(end.value).toBe('15:45');
+      fireEvent.click(screen.getByRole('button', { name: 'Teclado' }));
+      expect(screen.getByRole('group', { name: 'Teclado' })).toBeVisible();
+      for (const label of ['Reloj', 'Borrar', 'Cancelar', 'Establecer']) {
+        expect(screen.getByRole('button', { name: label })).toBeVisible();
+      }
+      const [hourInput, minuteInput] = screen.getAllByRole('textbox');
+      fireEvent.change(hourInput, { target: { value: '25' } });
+      fireEvent.change(minuteInput, { target: { value: '69' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Establecer' }));
+      expect(document.querySelector('.shift-time-picker__error')).toBeVisible();
+
+      fireEvent.change(hourInput, { target: { value: '7' } });
+      fireEvent.change(minuteInput, { target: { value: '30' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Establecer' }));
+      expect(start).toHaveTextContent('07:30');
+
+      fireEvent.click(end);
+      fireEvent.click(screen.getByRole('button', { name: 'Hora 22' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Minuto 55' }));
+      expect(screen.getByRole('button', { name: 'Borrar' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Cancelar' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Establecer' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Establecer' }));
+      expect(end).toHaveTextContent('22:55');
+
       fireEvent.click(document.querySelector('.shift-modal__confirm') as HTMLElement);
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ startTime: '07:30', endTime: '15:45' }));
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ startTime: '07:30', endTime: '22:55' }));
+    } finally {
+      cleanup();
+      if (originalMatchMedia) {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia });
+      } else {
+        Reflect.deleteProperty(window, 'matchMedia');
+      }
+    }
+  });
+
+  it('uses the same clock picker when editing and clears a selected time', async () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true, media: '(pointer: coarse)', addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    const onSave = vi.fn();
+    try {
+      renderForm({ editingShift: draftManualShift, onSave });
+      const start = await screen.findByTestId(/-start-trigger$/);
+      fireEvent.click(start);
+      fireEvent.click(screen.getByRole('button', { name: 'Borrar' }));
+      expect(start).toHaveTextContent('--:--');
+
+      fireEvent.click(start);
+      fireEvent.click(screen.getByRole('button', { name: 'Hora 09' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Minuto 20' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Establecer' }));
+      expect(start).toHaveTextContent('09:20');
+
+      fireEvent.click(document.querySelector('.shift-modal__confirm') as HTMLElement);
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ id: draftManualShift.id, startTime: '09:20' }));
     } finally {
       cleanup();
       if (originalMatchMedia) {
