@@ -106,17 +106,19 @@ function makeFakeSql({ employees = [], imports = [], shifts = [], areas = [], us
     }
     if (text.startsWith('INSERT INTO employees')) {
       const hasArea = text.includes(', area_id');
-      // Bulk path: status is a SQL literal ('pending_access'), so the area id
-      // shifts one position earlier than in the parameterized single create.
       const onConflict = text.includes('ON CONFLICT');
-      const row = employeeRow(`emp-new-${employees.length}`, values[0], {
-        external_employee_id: values[1],
-        name: values[2],
-        status: onConflict ? 'pending_access' : (values[3] ?? 'pending_access'),
-        area_id: hasArea ? (onConflict ? values[3] : values[4]) : null,
+      const explicitId = text.startsWith('INSERT INTO employees (id,');
+      const row = employeeRow(explicitId ? values[0] : `emp-new-${employees.length}`, explicitId ? values[1] : values[0], {
+        external_employee_id: explicitId ? values[2] : values[1],
+        name: explicitId ? values[3] : values[2],
+        status: explicitId ? values[4] : (onConflict ? 'pending_access' : (values[3] ?? 'pending_access')),
+        area_id: hasArea ? (explicitId ? values[5] : (onConflict ? values[3] : values[4])) : null,
       });
       employees.push(row);
       return Promise.resolve([row]);
+    }
+    if (text.startsWith('UPDATE employees e')) {
+      return Promise.resolve([]);
     }
     if (text.startsWith('UPDATE employees')) {
       const target = employees.find((e) => e.id === values[6] && e.organization_id === values[7]);
@@ -212,7 +214,11 @@ function makeFakeSql({ employees = [], imports = [], shifts = [], areas = [], us
   // sql.transaction — same fake shape as data.test.js's makeFakeSql: the
   // tag function passed to fn() is just `sql` itself, and Promise.all
   // awaits the array of per-shift query promises it builds.
-  sql.transaction = async (fn) => Promise.all(fn(sql));
+  sql.transaction = async (fn) => {
+    const results = [];
+    for (const query of fn(sql)) results.push(await query);
+    return results;
+  };
   return { sql, calls, employees, imports, shifts, areas };
 }
 
@@ -410,7 +416,7 @@ describe('areas: area-scoped imports + shift snapshot', () => {
 });
 
 describe('areas: area change keeps history (section 17)', () => {
-  it('moving an employee only updates employees.area_id, never shifts/imports', async () => {
+  it('moves the employee through a transaction and leaves shift/import snapshots intact', async () => {
     const areas = [areaRow(AREA_OPS, ORG_A, { name: 'Operaciones' }), areaRow(AREA_ADM, ORG_A, { name: 'Administración' })];
     const { sql, calls } = makeFakeSql({
       areas,
@@ -420,8 +426,10 @@ describe('areas: area change keeps history (section 17)', () => {
     });
     const updated = await updateEmployee(sql, adminCtx, { id: EMP_A1, areaId: AREA_ADM });
     expect(updated.areaId).toBe(AREA_ADM);
-    const update = calls.find((call) => call.text.startsWith('UPDATE employees'));
+    const update = calls.find((call) => call.text.startsWith('UPDATE employees SET name'));
     expect(update.values[4]).toBe(AREA_ADM);
+    expect(calls.some((call) => call.text.startsWith('UPDATE employee_area_periods'))).toBe(true);
+    expect(calls.some((call) => call.text.includes('pg_advisory_xact_lock'))).toBe(true);
     expect(calls.some((call) => call.text.startsWith('UPDATE shifts'))).toBe(false);
     expect(calls.some((call) => call.text.startsWith('UPDATE imports'))).toBe(false);
   });

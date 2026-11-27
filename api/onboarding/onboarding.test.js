@@ -68,6 +68,25 @@ async function call(body) {
 }
 
 describe('POST /api/onboarding', () => {
+  it('uses the explicit area in both the employee snapshot and the initial assignment', async () => {
+    state = { sql: makeSql() };
+    const res = await call({
+      plan: 'team',
+      organization: { name: 'Team Workspace' },
+      owner: { isEmployee: true, areaRef: 'area-a' },
+      areas: [{ ref: 'area-a', name: 'First' }, { ref: 'area-b', name: 'Second' }],
+      assignments: { employeeToArea: [{ employeeRef: 'owner', areaRef: 'area-b' }] },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const area = state.sql.queries.find((q) => q.text.includes('INSERT INTO areas') && q.values.includes('Second'));
+    const employee = state.sql.queries.find((q) => q.text.includes('INSERT INTO employees'));
+    const assignments = state.sql.queries.filter((q) => q.text.includes("'EMPLOYEE_AREA'"));
+    expect(employee.values.at(-1)).toBe(area.values[0]);
+    expect(assignments).toHaveLength(1);
+    expect(assignments[0].values.slice(1, 3)).toEqual([employee.values[0], area.values[0]]);
+  });
+
   it('creates a company organization with an OWNER membership', async () => {
     state = { sql: makeSql() };
     const res = await call({ organizationName: 'Acme Operations' });

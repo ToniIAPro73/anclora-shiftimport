@@ -6,6 +6,7 @@ import { assertPlannerImportAttribution } from './planner-write-guard.js';
 import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics } from './shift-compatibility.js';
 import { importReversibility } from './import-reversion.js';
 import { LEDGER_PREFIX_LENGTH, ledgerPrefix } from './import-ledger.js';
+import { getDayBefore, normalizeDate as normalizeOrgDate } from './temporal-org-model.js';
 import { hasSemanticHistoryChange } from '../../src/lib/calendar-import.js';
 
 /**
@@ -574,13 +575,20 @@ export async function createEmployee(sql, ctx, input) {
     }
   }
 
-  const rows = areaId
-    ? await sql`
-        INSERT INTO employees (organization_id, external_employee_id, name, status, area_id)
-        VALUES (${ctx.organizationId}, ${externalId}, ${name}, ${status}, ${areaId})
+  if (areaId) {
+    const id = randomUUID();
+    const [rows] = await sql.transaction((txn) => [
+      txn`
+        INSERT INTO employees (id, organization_id, external_employee_id, name, status, area_id)
+        VALUES (${id}, ${ctx.organizationId}, ${externalId}, ${name}, ${status}, ${areaId})
         RETURNING *
-      `
-    : await sql`
+      `,
+      ...employeeAreaTransitionQueries(txn, ctx, [id], areaId, getOperationalDate()),
+    ]);
+    return mapEmployeeRow(rows[0]);
+  }
+
+  const rows = await sql`
         INSERT INTO employees (organization_id, external_employee_id, name, status)
         VALUES (${ctx.organizationId}, ${externalId}, ${name}, ${status})
         RETURNING *
@@ -692,12 +700,21 @@ export async function bulkCreateEmployees(sql, ctx, items, { sync = false, activ
       const changed = matched.name !== name || (matched.areaId ?? null) !== (area.areaId ?? null);
       if (sync && changed) {
         try {
-          const updatedRows = await sql`
-            UPDATE employees
-            SET name = ${name}, area_id = ${area.areaId}, updated_at = NOW()
-            WHERE id = ${matched.id} AND organization_id = ${ctx.organizationId}
-            RETURNING *
-          `;
+          const areaChanged = (matched.areaId ?? null) !== (area.areaId ?? null);
+          const updatedRows = areaChanged
+            ? (await sql.transaction((txn) => [
+              ...employeeAreaTransitionQueries(txn, ctx, [matched.id], area.areaId, getOperationalDate()),
+              txn`
+                UPDATE employees SET name = ${name}, updated_at = NOW()
+                WHERE id = ${matched.id} AND organization_id = ${ctx.organizationId}
+                RETURNING *
+              `,
+            ])).at(-1)
+            : await sql`
+                UPDATE employees SET name = ${name}, updated_at = NOW()
+                WHERE id = ${matched.id} AND organization_id = ${ctx.organizationId}
+                RETURNING *
+              `;
           const employee = updatedRows[0] ? mapEmployeeRow(updatedRows[0]) : matched;
           if (employee.externalEmployeeId) byExternalId.set(employee.externalEmployeeId, employee);
           results.push({ key, status: 'updated', employee });
@@ -722,20 +739,17 @@ export async function bulkCreateEmployees(sql, ctx, items, { sync = false, activ
     }
 
     try {
+      const employeeId = randomUUID();
       const inserted = area.areaId
-        ? (activateWithoutAccess
-          ? await sql`
-              INSERT INTO employees (organization_id, external_employee_id, name, status, area_id)
-              VALUES (${ctx.organizationId}, ${externalId}, ${name}, 'active', ${area.areaId})
-              ON CONFLICT (organization_id, external_employee_id) WHERE external_employee_id IS NOT NULL DO NOTHING
-              RETURNING *
-            `
-          : await sql`
-              INSERT INTO employees (organization_id, external_employee_id, name, status, area_id)
-              VALUES (${ctx.organizationId}, ${externalId}, ${name}, 'pending_access', ${area.areaId})
-              ON CONFLICT (organization_id, external_employee_id) WHERE external_employee_id IS NOT NULL DO NOTHING
-              RETURNING *
-            `)
+        ? (await sql.transaction((txn) => [
+          txn`
+            INSERT INTO employees (id, organization_id, external_employee_id, name, status, area_id)
+            VALUES (${employeeId}, ${ctx.organizationId}, ${externalId}, ${name}, ${activateWithoutAccess ? 'active' : 'pending_access'}, ${area.areaId})
+            ON CONFLICT (organization_id, external_employee_id) WHERE external_employee_id IS NOT NULL DO NOTHING
+            RETURNING *
+          `,
+          ...employeeAreaTransitionQueries(txn, ctx, [employeeId], area.areaId, getOperationalDate()),
+        ]))[0]
         : (activateWithoutAccess
           ? await sql`
               INSERT INTO employees (organization_id, external_employee_id, name, status)
@@ -896,7 +910,7 @@ export async function updateEmployee(sql, ctx, input) {
     deactivatedAt = null;
   }
 
-  const rows = await sql`
+  const update = (executor) => executor`
     UPDATE employees
     SET name = ${name},
         external_employee_id = ${externalId},
@@ -908,6 +922,12 @@ export async function updateEmployee(sql, ctx, input) {
     WHERE id = ${id} AND organization_id = ${ctx.organizationId}
     RETURNING *
   `;
+  const rows = current.areaId !== areaId
+    ? await sql.transaction((txn) => [
+      ...employeeAreaTransitionQueries(txn, ctx, [id], areaId, getOperationalDate()),
+      update(txn),
+    ]).then((results) => results.at(-1))
+    : await update(sql);
   if (current.userId !== userId) {
     await recordAuditEvent(sql, ctx, {
       eventType: userId ? 'EMPLOYEE_USER_LINKED' : 'EMPLOYEE_USER_UNLINKED',
@@ -3329,7 +3349,7 @@ export async function createOrUpdateOperationalAssignment(sql, ctx, input) {
   const assignmentType = String(input?.assignmentType ?? '').trim();
   const subjectId = String(input?.subjectId ?? input?.employeeId ?? input?.userId ?? '').trim();
   const targetId = String(input?.targetId ?? input?.areaId ?? '').trim();
-  const effectiveDate = String(input?.effectiveDate ?? new Date().toISOString().slice(0, 10)).trim();
+  const effectiveDate = normalizeAssignmentDate(input?.effectiveDate ?? getOperationalDate());
 
   if (!['EMPLOYEE_AREA', 'PLANNER_AREA', 'PLANNER_EMPLOYEE'].includes(assignmentType)) {
     throw new HttpError(400, 'Invalid assignmentType');
@@ -3341,29 +3361,18 @@ export async function createOrUpdateOperationalAssignment(sql, ctx, input) {
   if (assignmentType === 'EMPLOYEE_AREA') {
     await assertEmployeeInOrg(sql, ctx, subjectId);
     await assertAreaInOrg(sql, ctx, targetId);
-
-    await sql`
-      UPDATE operational_assignments
-      SET valid_to = ${effectiveDate}, updated_at = NOW()
-      WHERE organization_id = ${ctx.organizationId}
-        AND assignment_type = 'EMPLOYEE_AREA'
-        AND subject_id = ${subjectId}
-        AND valid_to IS NULL
-    `;
-
-    const rows = await sql`
-      INSERT INTO operational_assignments
-        (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
-      VALUES
-        (${ctx.organizationId}, ${'EMPLOYEE_AREA'}, ${subjectId}, ${targetId}, ${effectiveDate}, ${null})
-      RETURNING id, organization_id, assignment_type, subject_id, target_id, valid_from, valid_to, created_at
-    `;
-
-    await sql`
-      UPDATE employees
-      SET area_id = ${targetId}, updated_at = NOW()
-      WHERE id = ${subjectId} AND organization_id = ${ctx.organizationId}
-    `;
+    const rows = await sql.transaction((txn) => [
+      ...employeeAreaTransitionQueries(txn, ctx, [subjectId], targetId, effectiveDate),
+      txn`
+        SELECT id, organization_id, assignment_type, subject_id, target_id, valid_from, valid_to, created_at
+        FROM operational_assignments
+        WHERE organization_id = ${ctx.organizationId} AND assignment_type = 'EMPLOYEE_AREA'
+          AND subject_id = ${subjectId} AND target_id = ${targetId}
+          AND valid_from <= ${effectiveDate}::date
+          AND (valid_to IS NULL OR valid_to >= ${effectiveDate}::date)
+        ORDER BY valid_from DESC, created_at DESC LIMIT 1
+      `,
+    ]).then((results) => results.at(-1));
 
     await recordAuditEvent(sql, ctx, {
       eventType: 'EMPLOYEE_AREA_CHANGED',
@@ -3430,36 +3439,44 @@ export async function removeOperationalAssignment(sql, ctx, input) {
   const subjectId = String(input?.subjectId ?? '').trim();
   const targetId = String(input?.targetId ?? '').trim();
   const assignmentType = String(input?.assignmentType ?? '').trim();
-  const effectiveDate = String(input?.effectiveDate ?? new Date().toISOString().slice(0, 10)).trim();
+  const effectiveDate = normalizeAssignmentDate(input?.effectiveDate ?? getOperationalDate());
 
   let rows = [];
   if (assignmentId) {
     rows = await sql`
-      UPDATE operational_assignments
-      SET valid_to = ${effectiveDate}, updated_at = NOW()
+      SELECT id, assignment_type, subject_id, target_id FROM operational_assignments
       WHERE id = ${assignmentId} AND organization_id = ${ctx.organizationId} AND valid_to IS NULL
-      RETURNING id, assignment_type, subject_id, target_id
     `;
   } else if (subjectId && targetId && assignmentType) {
     rows = await sql`
-      UPDATE operational_assignments
-      SET valid_to = ${effectiveDate}, updated_at = NOW()
-      WHERE organization_id = ${ctx.organizationId}
-        AND assignment_type = ${assignmentType}
-        AND subject_id = ${subjectId}
-        AND target_id = ${targetId}
-        AND valid_to IS NULL
-      RETURNING id, assignment_type, subject_id, target_id
+      SELECT id, assignment_type, subject_id, target_id FROM operational_assignments
+      WHERE organization_id = ${ctx.organizationId} AND assignment_type = ${assignmentType}
+        AND subject_id = ${subjectId} AND target_id = ${targetId} AND valid_to IS NULL
     `;
   } else {
     throw new HttpError(400, 'assignmentId or (subjectId, targetId, assignmentType) required');
   }
 
   if (rows[0]?.assignment_type === 'EMPLOYEE_AREA') {
-    await sql`
-      UPDATE employees
-      SET area_id = NULL, updated_at = NOW()
-      WHERE id = ${rows[0].subject_id} AND organization_id = ${ctx.organizationId}
+    const employeeId = rows[0].subject_id;
+    await sql.transaction((txn) => [
+      ...employeeAreaTransitionQueries(txn, ctx, [employeeId], null, effectiveDate),
+    ]);
+    await recordAuditEvent(sql, ctx, {
+      eventType: 'EMPLOYEE_AREA_CHANGED',
+      targetType: 'EMPLOYEE',
+      targetId: employeeId,
+      metadata: { toAreaId: null, effectiveDate },
+    });
+    return { removed: true, count: rows.length };
+  }
+
+  if (rows.length) {
+    rows = await sql`
+      UPDATE operational_assignments SET valid_to = ${effectiveDate}, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND id = ANY(${rows.map((row) => row.id)}::uuid[]) AND valid_to IS NULL
+      RETURNING id
     `;
   }
 
@@ -3470,7 +3487,7 @@ export async function bulkMoveEmployeesArea(sql, ctx, input) {
   requireRole(ctx, 'ADMIN');
   const employeeIds = [...new Set((input?.employeeIds || []).map((id) => String(id).trim()).filter(Boolean))];
   const targetAreaId = input?.targetAreaId ? String(input.targetAreaId).trim() : null;
-  const effectiveDate = String(input?.effectiveDate ?? new Date().toISOString().slice(0, 10)).trim();
+  const effectiveDate = normalizeAssignmentDate(input?.effectiveDate ?? getOperationalDate());
 
   if (employeeIds.length === 0) {
     throw new HttpError(400, 'employeeIds array is required and must not be empty');
@@ -3483,33 +3500,9 @@ export async function bulkMoveEmployeesArea(sql, ctx, input) {
     await assertEmployeeInOrg(sql, ctx, empId);
   }
 
-  await sql`
-    UPDATE operational_assignments
-    SET valid_to = ${effectiveDate}, updated_at = NOW()
-    WHERE organization_id = ${ctx.organizationId}
-      AND assignment_type = 'EMPLOYEE_AREA'
-      AND subject_id IN ${sql`(${employeeIds})`}
-      AND valid_to IS NULL
-  `;
-
-  if (targetAreaId) {
-    for (const empId of employeeIds) {
-      await sql`
-        INSERT INTO operational_assignments
-          (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
-        VALUES
-          (${ctx.organizationId}, 'EMPLOYEE_AREA', ${empId}, ${targetAreaId}, ${effectiveDate}, NULL)
-        ON CONFLICT DO NOTHING
-      `;
-    }
-  }
-
-  await sql`
-    UPDATE employees
-    SET area_id = ${targetAreaId}, updated_at = NOW()
-    WHERE organization_id = ${ctx.organizationId}
-      AND id IN ${sql`(${employeeIds})`}
-  `;
+  await sql.transaction((txn) => employeeAreaTransitionQueries(
+    txn, ctx, employeeIds, targetAreaId, effectiveDate,
+  ));
 
   await recordAuditEvent(sql, ctx, {
     eventType: 'ASSIGNMENT_UPDATED',
@@ -3529,4 +3522,158 @@ export async function bulkMoveEmployeesArea(sql, ctx, input) {
     targetAreaId,
     effectiveDate,
   };
+}
+
+/**
+ * Build the shared, transactional employee-area transition. The normalized
+ * employee_area_periods table is the temporal source of truth; employees.area_id
+ * and operational_assignments remain compatibility projections for existing
+ * roster and planning consumers. All date ranges are inclusive.
+ */
+function employeeAreaTransitionQueries(txn, ctx, employeeIds, targetAreaId, effectiveDate) {
+  const ids = [...new Set(employeeIds)];
+  const from = normalizeAssignmentDate(effectiveDate);
+  const previousDay = getDayBefore(from);
+  const today = getOperationalDate();
+  return [
+    // Serialize transitions per employee without blocking unrelated workers.
+    txn`
+      SELECT pg_advisory_xact_lock(hashtextextended(${ctx.organizationId} || ':' || employee_id::text, 0))
+      FROM unnest(${ids}::uuid[]) AS selected(employee_id)
+      ORDER BY employee_id
+    `,
+    txn`
+      UPDATE employee_area_periods
+      SET valid_to = ${previousDay}::date, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ANY(${ids}::uuid[])
+        AND is_primary = true
+        AND area_id IS DISTINCT FROM ${targetAreaId}::uuid
+        AND valid_from < ${from}::date
+        AND (valid_to IS NULL OR valid_to >= ${from}::date)
+    `,
+    txn`
+      DELETE FROM employee_area_periods
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ANY(${ids}::uuid[])
+        AND is_primary = true AND area_id IS DISTINCT FROM ${targetAreaId}::uuid
+        AND valid_from = ${from}::date
+    `,
+    txn`
+      UPDATE operational_assignments
+      SET valid_to = ${previousDay}::date, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND assignment_type = 'EMPLOYEE_AREA'
+        AND subject_id = ANY(${ids}::uuid[])
+        AND target_id IS DISTINCT FROM ${targetAreaId}::uuid
+        AND valid_from < ${from}::date
+        AND (valid_to IS NULL OR valid_to >= ${from}::date)
+    `,
+    txn`
+      DELETE FROM operational_assignments
+      WHERE organization_id = ${ctx.organizationId}
+        AND assignment_type = 'EMPLOYEE_AREA'
+        AND subject_id = ANY(${ids}::uuid[])
+        AND target_id IS DISTINCT FROM ${targetAreaId}::uuid
+        AND valid_from = ${from}::date
+    `,
+    ...(targetAreaId ? [txn`
+      INSERT INTO employee_area_periods
+        (organization_id, employee_profile_id, area_id, valid_from, valid_to, is_primary, source)
+      SELECT e.organization_id, e.id, ${targetAreaId}, ${from}::date,
+        CASE
+          WHEN future.valid_from IS NOT NULL AND (ep.ended_on IS NULL OR future.valid_from - 1 <= ep.ended_on)
+            THEN future.valid_from - 1
+          ELSE ep.ended_on
+        END,
+        true, 'USER'
+      FROM employees e
+      JOIN employee_profiles ep ON ep.id = e.id AND ep.organization_id = e.organization_id
+      LEFT JOIN LATERAL (
+        SELECT MIN(valid_from) AS valid_from FROM employee_area_periods next_period
+        WHERE next_period.organization_id = e.organization_id
+          AND next_period.employee_profile_id = e.id AND next_period.is_primary = true
+          AND next_period.valid_from > ${from}::date
+      ) future ON true
+      WHERE e.organization_id = ${ctx.organizationId} AND e.id = ANY(${ids}::uuid[])
+        AND (ep.started_on IS NULL OR ep.started_on <= ${from}::date)
+        AND (ep.ended_on IS NULL OR ep.ended_on >= ${from}::date)
+        AND NOT EXISTS (
+          SELECT 1 FROM employee_area_periods current_period
+          WHERE current_period.organization_id = e.organization_id
+            AND current_period.employee_profile_id = e.id AND current_period.area_id = ${targetAreaId}
+            AND current_period.is_primary = true AND current_period.valid_from <= ${from}::date
+            AND (current_period.valid_to IS NULL OR current_period.valid_to >= ${from}::date)
+        )
+    `, txn`
+      INSERT INTO operational_assignments
+        (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
+      SELECT e.organization_id, 'EMPLOYEE_AREA', e.id, ${targetAreaId}, ${from}::date,
+        CASE WHEN future.valid_from IS NOT NULL THEN future.valid_from - 1 ELSE NULL END
+      FROM employees e
+      LEFT JOIN LATERAL (
+        SELECT MIN(valid_from) AS valid_from FROM operational_assignments next_assignment
+        WHERE next_assignment.organization_id = e.organization_id
+          AND next_assignment.subject_id = e.id AND next_assignment.assignment_type = 'EMPLOYEE_AREA'
+          AND next_assignment.valid_from > ${from}::date
+      ) future ON true
+      WHERE e.organization_id = ${ctx.organizationId} AND e.id = ANY(${ids}::uuid[])
+        AND NOT EXISTS (
+          SELECT 1 FROM operational_assignments current_assignment
+          WHERE current_assignment.organization_id = e.organization_id
+            AND current_assignment.subject_id = e.id AND current_assignment.assignment_type = 'EMPLOYEE_AREA'
+            AND current_assignment.target_id = ${targetAreaId}
+            AND current_assignment.valid_from <= ${from}::date
+            AND (current_assignment.valid_to IS NULL OR current_assignment.valid_to >= ${from}::date)
+        )
+    `] : []),
+    txn`
+      UPDATE employees e
+      SET area_id = CASE
+        WHEN EXISTS (SELECT 1 FROM employee_profiles ep WHERE ep.id = e.id AND ep.organization_id = e.organization_id)
+          THEN (
+            SELECT eap.area_id FROM employee_area_periods eap
+            WHERE eap.organization_id = e.organization_id AND eap.employee_profile_id = e.id
+              AND eap.is_primary = true AND eap.valid_from <= ${today}::date
+              AND (eap.valid_to IS NULL OR eap.valid_to >= ${today}::date)
+            ORDER BY eap.valid_from DESC LIMIT 1
+          )
+        ELSE (
+          SELECT oa.target_id FROM operational_assignments oa
+          WHERE oa.organization_id = e.organization_id AND oa.subject_id = e.id
+            AND oa.assignment_type = 'EMPLOYEE_AREA' AND oa.valid_from <= ${today}::date
+            AND (oa.valid_to IS NULL OR oa.valid_to >= ${today}::date)
+          ORDER BY oa.valid_from DESC LIMIT 1
+        )
+      END, updated_at = NOW()
+      WHERE e.organization_id = ${ctx.organizationId} AND e.id = ANY(${ids}::uuid[])
+    `,
+  ];
+}
+
+function normalizeAssignmentDate(value) {
+  let date;
+  try {
+    if (typeof value === 'string' && !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+      throw new Error('Expected an ISO calendar date');
+    }
+    date = normalizeOrgDate(value);
+  } catch {
+    const error = new HttpError(400, 'La fecha de vigencia debe usar el formato YYYY-MM-DD.');
+    error.code = 'INVALID_DATE';
+    throw error;
+  }
+  const match = date?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    const error = new HttpError(400, 'La fecha de vigencia debe usar el formato YYYY-MM-DD.');
+    error.code = 'INVALID_DATE';
+    throw error;
+  }
+  const check = new Date(`${date}T00:00:00.000Z`);
+  if (Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== date) {
+    const error = new HttpError(400, 'La fecha de vigencia no es válida.');
+    error.code = 'INVALID_DATE';
+    throw error;
+  }
+  return date;
 }

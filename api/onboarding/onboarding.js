@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getSql, requireAuthenticatedContext, resolveContext } from '../_lib/auth.js';
 import { handleError, sendJson } from '../_lib/http.js';
 import { hashPassword } from '../_lib/passwords.js';
+import { getOperationalDate } from '../_lib/operational-date.js';
 import { PLAN_IDS } from '../_lib/plans.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -219,7 +220,7 @@ export default async function handler(req, res) {
       empRefToId.set(`emp-${index}`, id);
       empRefToId.set(String(index), id);
     });
-    empRefToId.set('owner', ownerEmployeeId);
+    if (input.owner.isEmployee) empRefToId.set('owner', ownerEmployeeId);
 
     const adminCredentials = [];
     const adminUserIds = new Map();
@@ -260,6 +261,17 @@ export default async function handler(req, res) {
       }
     }
 
+    // Explicit assignments override the area on the employee record. Resolve
+    // them first so the initial snapshot and history use the same area.
+    const assignedAreas = new Map();
+    for (const assign of input.assignments.employeeToArea) {
+      const employeeId = empRefToId.get(assign.employeeRef);
+      const areaId = resolveAreaId(assign.areaRef);
+      if (employeeId && areaId) assignedAreas.set(employeeId, areaId);
+    }
+    const initialArea = (employeeId, ref) => assignedAreas.get(employeeId) ?? resolveAreaId(ref);
+    const effectiveDate = getOperationalDate();
+
     const queries = [
       sql`
         INSERT INTO organizations (id, name, type, plan)
@@ -289,7 +301,7 @@ export default async function handler(req, res) {
     });
 
     if (input.owner.isEmployee) {
-      const ownerAreaId = resolveAreaId(input.owner.areaRef);
+      const ownerAreaId = initialArea(ownerEmployeeId, input.owner.areaRef);
       queries.push(sql`
         INSERT INTO employees (id, organization_id, external_employee_id, name, user_id, status, area_id)
         VALUES (${ownerEmployeeId}, ${organizationId}, ${input.owner.externalEmployeeId || null}, ${input.owner.employeeName}, ${ctx.user.id}, 'active', ${ownerAreaId})
@@ -298,7 +310,7 @@ export default async function handler(req, res) {
       if (ownerAreaId) {
         queries.push(sql`
           INSERT INTO operational_assignments (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
-          VALUES (${organizationId}, 'EMPLOYEE_AREA', ${ownerEmployeeId}, ${ownerAreaId}, CURRENT_DATE, NULL)
+          VALUES (${organizationId}, 'EMPLOYEE_AREA', ${ownerEmployeeId}, ${ownerAreaId}, ${effectiveDate}, NULL)
           ON CONFLICT DO NOTHING
         `);
       }
@@ -321,7 +333,7 @@ export default async function handler(req, res) {
       `);
       if (admin.isEmployee) {
         const empId = adminEmployeeIds.get(admin.email);
-        const adminAreaId = resolveAreaId(admin.areaRef);
+        const adminAreaId = initialArea(empId, admin.areaRef);
         queries.push(sql`
           INSERT INTO employees (id, organization_id, external_employee_id, name, user_id, status, area_id)
           VALUES (${empId}, ${organizationId}, ${admin.externalEmployeeId || null}, ${admin.employeeName}, ${userId}, 'active', ${adminAreaId})
@@ -330,7 +342,7 @@ export default async function handler(req, res) {
         if (adminAreaId) {
           queries.push(sql`
             INSERT INTO operational_assignments (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
-            VALUES (${organizationId}, 'EMPLOYEE_AREA', ${empId}, ${adminAreaId}, CURRENT_DATE, NULL)
+            VALUES (${organizationId}, 'EMPLOYEE_AREA', ${empId}, ${adminAreaId}, ${effectiveDate}, NULL)
             ON CONFLICT DO NOTHING
           `);
         }
@@ -362,7 +374,7 @@ export default async function handler(req, res) {
 
       if (planner.isEmployee) {
         const empId = plannerEmployeeIds.get(planner.email);
-        const plannerAreaId = resolveAreaId(planner.areaRef);
+        const plannerAreaId = initialArea(empId, planner.areaRef);
         queries.push(sql`
           INSERT INTO employees (id, organization_id, external_employee_id, name, user_id, status, area_id)
           VALUES (${empId}, ${organizationId}, ${planner.externalEmployeeId || null}, ${planner.employeeName}, ${userId}, 'active', ${plannerAreaId})
@@ -371,7 +383,7 @@ export default async function handler(req, res) {
         if (plannerAreaId) {
           queries.push(sql`
             INSERT INTO operational_assignments (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
-            VALUES (${organizationId}, 'EMPLOYEE_AREA', ${empId}, ${plannerAreaId}, CURRENT_DATE, NULL)
+            VALUES (${organizationId}, 'EMPLOYEE_AREA', ${empId}, ${plannerAreaId}, ${effectiveDate}, NULL)
             ON CONFLICT DO NOTHING
           `);
         }
@@ -404,7 +416,7 @@ export default async function handler(req, res) {
 
     input.employees.forEach((emp, index) => {
       const empId = employeeIds[index];
-      const empAreaId = resolveAreaId(emp.areaRef);
+      const empAreaId = initialArea(empId, emp.areaRef);
       queries.push(sql`
         INSERT INTO employees (id, organization_id, external_employee_id, name, status, area_id)
         VALUES (${empId}, ${organizationId}, ${emp.externalEmployeeId || null}, ${emp.name}, 'active', ${empAreaId})
@@ -413,26 +425,11 @@ export default async function handler(req, res) {
       if (empAreaId) {
         queries.push(sql`
           INSERT INTO operational_assignments (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
-          VALUES (${organizationId}, 'EMPLOYEE_AREA', ${empId}, ${empAreaId}, CURRENT_DATE, NULL)
+          VALUES (${organizationId}, 'EMPLOYEE_AREA', ${empId}, ${empAreaId}, ${effectiveDate}, NULL)
           ON CONFLICT DO NOTHING
         `);
       }
     });
-
-    for (const assign of input.assignments.employeeToArea) {
-      const eId = empRefToId.get(assign.employeeRef);
-      const aId = resolveAreaId(assign.areaRef);
-      if (eId && aId) {
-        queries.push(sql`
-          UPDATE employees SET area_id = ${aId} WHERE id = ${eId} AND organization_id = ${organizationId}
-        `);
-        queries.push(sql`
-          INSERT INTO operational_assignments (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
-          VALUES (${organizationId}, 'EMPLOYEE_AREA', ${eId}, ${aId}, CURRENT_DATE, NULL)
-          ON CONFLICT DO NOTHING
-        `);
-      }
-    }
 
     for (const assign of input.assignments.employeeToPlanner) {
       const eId = empRefToId.get(assign.employeeRef);

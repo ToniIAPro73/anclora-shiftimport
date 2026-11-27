@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { setupLocalStorageMock } from './test-utils/local-storage';
 import { I18nProvider } from './lib/i18n-react';
@@ -65,15 +66,16 @@ const employees: RemoteEmployee[] = [
   { id: 'emp-c', organizationId: 'org-1', externalEmployeeId: null, name: 'Employee C', userId: null, areaId: null, status: 'active' },
 ];
 
-function renderApp() {
+function renderApp(strictMode = false) {
   window.history.pushState({}, '', '/app');
-  return render(
+  const app = (
     <ThemeProvider>
       <I18nProvider>
         <App />
       </I18nProvider>
-    </ThemeProvider>,
+    </ThemeProvider>
   );
+  return render(strictMode ? <StrictMode>{app}</StrictMode> : app);
 }
 
 async function openContext() {
@@ -81,6 +83,34 @@ async function openContext() {
 }
 
 describe('App — area context (dashboard)', () => {
+  it('shares the session bootstrap and loads owner areas with the roster in parallel under StrictMode', async () => {
+    mockedFetchResolvedSession.mockResolvedValue({ session: adminSession, needsOrgChoice: false });
+    let resolveShifts!: (value: Awaited<ReturnType<typeof remote.loadRemoteShifts>>) => void;
+    mockedLoadRemoteShifts.mockReturnValue(new Promise((resolve) => { resolveShifts = resolve; }));
+
+    let resolveAreas!: (value: RemoteArea[]) => void;
+    let resolveEmployees!: (value: RemoteEmployee[]) => void;
+    mockedListRemoteAreas.mockReturnValue(new Promise((resolve) => { resolveAreas = resolve; }));
+    mockedListRemoteEmployees.mockReturnValue(new Promise((resolve) => { resolveEmployees = resolve; }));
+
+    renderApp(true);
+    await waitFor(() => {
+      expect(mockedFetchResolvedSession).toHaveBeenCalledTimes(1);
+      expect(mockedListRemoteAreas).toHaveBeenCalledTimes(1);
+      expect(mockedListRemoteEmployees).toHaveBeenCalledTimes(1);
+    });
+
+    resolveAreas([]);
+    resolveEmployees(employees);
+    await waitFor(() => {
+      expect(screen.getByTestId('app-shell')).toBeTruthy();
+      expect(screen.getByTestId('calendar-bootstrap-loading')).toBeTruthy();
+    });
+    expect(screen.getByTestId('sidebar-team')).toBeTruthy();
+    resolveShifts([]);
+    await waitFor(() => expect(screen.queryByTestId('calendar-bootstrap-loading')).toBeNull());
+  });
+
   it('0 areas: no area selector nor context, everything organization-scoped', async () => {
     mockedFetchResolvedSession.mockResolvedValue({ session: adminSession, needsOrgChoice: false });
     mockedListRemoteEmployees.mockResolvedValue(employees);

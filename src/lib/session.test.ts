@@ -72,6 +72,27 @@ describe('apiFetch — 401 handling', () => {
     setRequestOrganizationId(null);
   });
 
+  it('uses a unique saved organization choice on the first session request', async () => {
+    setActiveOrganizationId('qa-user', 'qa-mirror');
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(200, {}));
+
+    await apiFetch('/api/session/me');
+
+    const headers = vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers as Record<string, string>;
+    expect(headers['x-organization-id']).toBe('qa-mirror');
+  });
+
+  it('does not guess an organization when saved choices are ambiguous', async () => {
+    setActiveOrganizationId('user-one', 'org-one');
+    setActiveOrganizationId('user-two', 'org-two');
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(200, {}));
+
+    await apiFetch('/api/session/me');
+
+    const headers = vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers as Record<string, string>;
+    expect(headers['x-organization-id']).toBeUndefined();
+  });
+
   it('notifies the unauthorized handler on a 401 from a data endpoint', async () => {
     const handler = vi.fn();
     setUnauthorizedHandler(handler);

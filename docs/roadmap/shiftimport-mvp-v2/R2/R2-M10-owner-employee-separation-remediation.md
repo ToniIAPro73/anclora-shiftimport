@@ -68,3 +68,34 @@ No se tocó `Cadena Aurora Hoteles`: la coincidencia encontrada allí correspond
 - G15 — PASS: lint y build.
 
 Gate final de la remediación: **PASS**.
+
+## 8. Seguimiento — pertenencia laboral a áreas (2026-11-27)
+
+Este seguimiento conserva la separación OWNER/Employee anterior y añade el contrato de pertenencia laboral: el rol de Membership no determina si un Employee puede tener área.
+
+### Hallazgos confirmados
+
+- No se encontró una restricción por rol que impidiera asignar un área al Employee vinculado a OWNER. El escenario OWNER + Employee activo + perfil laboral fue reproducido correctamente en la UI y en PostgreSQL real.
+- Los escritores estaban divergentes: edición de Employee, asignación individual, baja de asignación y operación masiva no compartían la misma transición temporal. Algunas rutas sólo actualizaban `employees.area_id` u `operational_assignments`, dejando `employee_area_periods` sin sincronizar.
+- Se ejecutó contra Neon el patrón anidado `IN ${sql`(${ids})`}`: para un elemento que estaba en el array no produjo coincidencia. La parametrización `= ANY($1::uuid[])` sí produjo coincidencia. El defecto es general a la operación masiva; no es una excepción del rol OWNER.
+- Los rangos de `employee_area_periods` son inclusivos y tienen exclusión GiST de solapamientos. Cerrar una asignación el mismo día de inicio de la siguiente es inválido.
+
+### Resolución y evidencia
+
+- `updateEmployee`, asignación individual, desasignación, operación masiva, alta de empleado con área y sincronización de roster utilizan la transición común transaccional; `employee_area_periods` es fuente temporal para perfiles disponibles y `operational_assignments` mantiene la proyección compatible para empleados legacy sin perfil normalizado. El bootstrap de onboarding conserva su transacción inicial separada y todavía escribe `operational_assignments` directamente.
+- Los cambios cierran vigencias el día anterior, reemplazan filas que comienzan el mismo día, mantienen snapshots actuales y no modifican snapshots de turnos/importaciones ni roles o scopes de planner.
+- E2E Playwright contra el runtime local y Neon `main`, con tenant sintético único: asignación en UI como OWNER, reasignación/desasignación y operación masiva por API; comprobó área actual, periodo temporal, rol OWNER y empleado no seleccionado. Teardown completado y consulta posterior: cero organizaciones sintéticas residuales — PASS.
+- Vitest focal: 261 tests PASS antes de extender alta/sync; tras esa extensión, cuatro suites de datos/asignaciones: 174 tests PASS. Lint — PASS.
+- `npm run build` terminó correctamente, con el aviso existente de tamaño de bundle.
+- `npm run db:migrate:status` leyó el ledger: 50 aplicadas, 0 pendientes. El proceso salió con código 1 porque `neonctl` no pudo resolver el branch sin una credencial local. Neon MCP confirmó de forma independiente proyecto `holy-cake-85660318`, branch `main` / `br-shy-smoke-b1lyvv58`, y la migración 0050; no se aplicó DDL ni migración.
+
+### Estado del seguimiento
+
+La causa del fallo de búsqueda masiva queda confirmada por el comportamiento del driver y la divergencia temporal queda corregida en las rutas enumeradas. No se reprodujo un rechazo exclusivo de OWNER. La suite completa se interrumpió tras acumular timeouts de UI y el conjunto focal se validó en solitario.
+
+### Cierre focal
+
+- En onboarding, una asignación explícita prevalece sobre el área de la ficha del empleado. La transacción inicial escribe una sola asignación por empleado con la misma área que el snapshot y usa la fecha operativa del servicio común. El bootstrap sigue creando empleados legacy, para los que el servicio usa la asignación operativa como fuente de vigencia.
+- La respuesta idempotente de asignación devuelve la fila que cubre la fecha solicitada. La baja de asignaciones de planner conserva su comportamiento previo.
+- Los tests focales de onboarding y asignaciones pasaron (32 tests).
+- La prueba masiva desde la UI usa el mismo origen que la API local y comprueba el encabezado de organización, la respuesta, el periodo laboral y el rol OWNER. Los intentos iniciales se detuvieron en el login de preparación del runtime local, antes de crear el fixture. El 400 observado anteriormente con el puente sigue sin causa confirmada.

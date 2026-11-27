@@ -39,7 +39,35 @@ for (const name of ['.env', '.env.local', '.env.development.local']) {
 }
 
 console.log(`[dev-runtime] database=${target.host}/${target.database} fingerprint=${target.fingerprint}`);
-const child = spawn('vercel', ['dev', '--local', '--listen', '5173', '--yes'], { cwd: overlay, stdio: 'inherit' });
-const cleanup = () => { watcher.close(); rmSync(overlay, { recursive: true, force: true }); };
-child.on('exit', (code) => { cleanup(); process.exit(code ?? 0); });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { child.kill(signal); });
+console.log('[dev-runtime] frontend=http://localhost:5173 api=http://localhost:3025');
+const api = spawn('vercel', ['dev', '--local', '--listen', '3025', '--yes'], { cwd: overlay, stdio: 'inherit' });
+const vite = spawn(process.execPath, [path.join(overlay, 'node_modules/vite/bin/vite.js'), '--host', '::', '--port', '5173', '--strictPort'], {
+  cwd: overlay,
+  env: { ...process.env, VITE_DEV_API_TARGET: 'http://127.0.0.1:3025' },
+  stdio: 'inherit',
+});
+
+let stopping = false;
+let exited = 0;
+const cleanup = () => {
+  if (exited === 2) {
+    watcher.close();
+    rmSync(overlay, { recursive: true, force: true });
+  }
+};
+const stop = (code = 0) => {
+  if (stopping) return;
+  stopping = true;
+  process.exitCode = code;
+  api.kill('SIGTERM');
+  vite.kill('SIGTERM');
+};
+for (const child of [api, vite]) {
+  child.on('error', () => stop(1));
+  child.on('exit', (code) => {
+    exited += 1;
+    if (!stopping) stop(code ?? 1);
+    cleanup();
+  });
+}
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(0));

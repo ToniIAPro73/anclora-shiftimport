@@ -115,6 +115,11 @@ const readActiveOrgMap = (): Record<string, string> => {
   }
 };
 
+function getUniqueSavedActiveOrganizationId(): string | null {
+  const savedOrganizations = [...new Set(Object.values(readActiveOrgMap()).filter(Boolean))];
+  return savedOrganizations.length === 1 ? savedOrganizations[0] : null;
+}
+
 export function getActiveOrganizationId(userId: string): string | null {
   return readActiveOrgMap()[userId] ?? null;
 }
@@ -164,13 +169,17 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 }
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  // The server validates every organization header against the authenticated
+  // user's memberships. Reuse a single persisted choice on the first /me
+  // request to avoid an extra round trip for an already-selected workspace.
+  const organizationId = requestOrgId ?? (path === '/api/session/me' ? getUniqueSavedActiveOrganizationId() : null);
   const response = await fetch(path, {
     credentials: 'same-origin',
     ...options,
     headers: {
       Accept: 'application/json',
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(requestOrgId ? { 'x-organization-id': requestOrgId } : {}),
+      ...(organizationId ? { 'x-organization-id': organizationId } : {}),
       ...(options.headers ?? {}),
     },
   });

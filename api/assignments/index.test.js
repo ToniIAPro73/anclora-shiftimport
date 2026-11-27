@@ -66,23 +66,53 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
     }
 
     // listOperationalAssignments
-    if (text.startsWith('SELECT id, organization_id, assignment_type, subject_id, target_id')) {
+    if (text.startsWith('SELECT id, organization_id, assignment_type, subject_id, target_id')
+      && !text.includes('valid_from <= ?')) {
       return Promise.resolve(assignments.filter((a) => a.organization_id === values[0] && !a.valid_to));
     }
 
     // UPDATE operational_assignments for EMPLOYEE_AREA transition
     if (text.startsWith('UPDATE operational_assignments SET valid_to = ?') && text.includes("assignment_type = 'EMPLOYEE_AREA'")) {
-      const [effDate, orgId, subId] = values;
+      const [effDate, orgId, subjectIds] = values;
       for (const a of assignments) {
-        if (a.organization_id === orgId && a.assignment_type === 'EMPLOYEE_AREA' && a.subject_id === subId && !a.valid_to) {
+        if (a.organization_id === orgId && a.assignment_type === 'EMPLOYEE_AREA'
+          && subjectIds.includes(a.subject_id) && !a.valid_to) {
           a.valid_to = effDate;
         }
       }
       return Promise.resolve([]);
     }
 
+    if (text.startsWith('DELETE FROM operational_assignments')) return Promise.resolve([]);
+
+    if (text.startsWith('UPDATE employees e')) {
+      const [today, , , , orgId, subjectIds = []] = values;
+      for (const employee of employees) {
+        if (employee.organization_id === orgId && subjectIds.includes(employee.id)) {
+          employee.area_id = assignments.filter((a) => a.organization_id === orgId
+            && a.assignment_type === 'EMPLOYEE_AREA' && a.subject_id === employee.id
+            && a.valid_from <= today && (!a.valid_to || a.valid_to >= today))
+            .sort((a, b) => b.valid_from.localeCompare(a.valid_from))[0]?.target_id ?? null;
+        }
+      }
+      return Promise.resolve([]);
+    }
+
+    if (text.startsWith('INSERT INTO organization_people') || text.startsWith('INSERT INTO employee_profiles')
+      || text.startsWith('UPDATE employee_area_periods') || text.startsWith('DELETE FROM employee_area_periods')
+      || text.startsWith('SELECT pg_advisory_xact_lock')) return Promise.resolve([]);
+
     // INSERT INTO operational_assignments
     if (text.startsWith('INSERT INTO operational_assignments')) {
+      if (text.includes('SELECT e.organization_id')) {
+        const [targetAreaId, effectiveDate, , orgId, subjectIds] = values;
+        for (const subId of subjectIds ?? []) {
+          assignments.push({ id: `asgn-${assignments.length + 1}`, organization_id: orgId,
+            assignment_type: 'EMPLOYEE_AREA', subject_id: subId, target_id: targetAreaId,
+            valid_from: effectiveDate, valid_to: null, created_at: new Date().toISOString() });
+        }
+        return Promise.resolve([]);
+      }
       const [orgId, type, subId, tgtId, vFrom, vTo] = values;
       const newRow = {
         id: `asgn-${assignments.length + 1}`,
@@ -96,6 +126,20 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
       };
       assignments.push(newRow);
       return Promise.resolve([newRow]);
+    }
+
+    if (text.startsWith('SELECT id, organization_id, assignment_type, subject_id, target_id, valid_from')) {
+      const [orgId, subjectId, targetId, effectiveDate] = values;
+      const found = assignments.find((a) => a.organization_id === orgId && a.subject_id === subjectId
+        && a.target_id === targetId && a.valid_from <= effectiveDate
+        && (!a.valid_to || a.valid_to >= effectiveDate));
+      return Promise.resolve(found ? [{ ...found }] : []);
+    }
+
+    if (text.startsWith('SELECT id, assignment_type, subject_id, target_id FROM operational_assignments')) {
+      const found = assignments.find((a) => a.id === values[0] && a.organization_id === 'org-1' && !a.valid_to);
+      return Promise.resolve(found ? [{ id: found.id, assignment_type: found.assignment_type,
+        subject_id: found.subject_id, target_id: found.target_id }] : []);
     }
 
     // UPDATE employees SET area_id
@@ -141,6 +185,12 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
     }
 
     return Promise.resolve([]);
+  };
+
+  sql.transaction = async (build) => {
+    const results = [];
+    for (const query of build(sql)) results.push(await query);
+    return results;
   };
 
   return { sql, assignments, employees, areas, memberships, auditEvents };
@@ -215,6 +265,23 @@ describe('Operational Assignments API (/api/assignments)', () => {
   });
 
   describe('POST /api/assignments', () => {
+    it('returns a structured validation error for malformed effective dates', async () => {
+      const res = makeRes();
+      await handler({
+        method: 'POST',
+        headers: { cookie: `anclora_session=${tokenAdmin}` },
+        body: {
+          assignmentType: 'EMPLOYEE_AREA',
+          subjectId: 'emp-1',
+          targetId: 'area-sec',
+          effectiveDate: 'not-a-date',
+        },
+      }, res);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toMatchObject({ code: 'INVALID_DATE' });
+    });
+
     it('creates an EMPLOYEE_AREA assignment and transitions the old one', async () => {
       const res = makeRes();
       await handler({
@@ -238,7 +305,7 @@ describe('Operational Assignments API (/api/assignments)', () => {
 
       // Verify old assignment closed
       const oldAsgn = state.assignments.find((a) => a.id === 'asgn-1');
-      expect(oldAsgn.valid_to).toBe('2026-09-01');
+      expect(oldAsgn.valid_to).toBe('2026-08-31');
 
       // Verify employee area updated
       const emp1 = state.employees.find((e) => e.id === 'emp-1');
@@ -323,7 +390,7 @@ describe('Operational Assignments API (/api/assignments)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body).toMatchObject({ removed: true, count: 1 });
       const asgn1 = state.assignments.find((a) => a.id === 'asgn-1');
-      expect(asgn1.valid_to).toBe('2026-09-05');
+      expect(asgn1.valid_to).toBe('2026-09-04');
     });
 
     it('rejects DELETE from non-admin (403)', async () => {

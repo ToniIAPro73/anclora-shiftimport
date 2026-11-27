@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const tokenAdmin = 'tok-admin';
+const tokenOwner = 'tok-owner';
 const tokenEmployee = 'tok-employee';
 const hash = (t) => createHash('sha256').update(t).digest('hex');
 
@@ -64,12 +65,14 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
       return Promise.resolve(found);
     }
 
-    // UPDATE operational_assignments for bulk move close
+    // Bulk writes must touch only the employeeIds parameter, not the whole org.
     if (text.startsWith('UPDATE operational_assignments SET valid_to = ?')) {
       const effDate = values[0];
       const orgId = values[1];
+      const employeeIds = Array.isArray(values[2]) ? values[2] : [];
       for (const a of assignments) {
-        if (a.organization_id === orgId && a.assignment_type === 'EMPLOYEE_AREA' && !a.valid_to) {
+        if (a.organization_id === orgId && a.assignment_type === 'EMPLOYEE_AREA'
+          && employeeIds.includes(a.subject_id) && !a.valid_to) {
           a.valid_to = effDate;
         }
       }
@@ -78,6 +81,18 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
 
     // INSERT INTO operational_assignments
     if (text.startsWith('INSERT INTO operational_assignments')) {
+      if (text.includes('SELECT e.organization_id')) {
+        const targetAreaId = values[0];
+        const effectiveDate = values[1];
+        const orgId = values[3];
+        const employeeIds = values[4] ?? [];
+        for (const empId of employeeIds) {
+          assignments.push({ id: `asgn-${assignments.length + 1}`, organization_id: orgId,
+            assignment_type: 'EMPLOYEE_AREA', subject_id: empId, target_id: targetAreaId,
+            valid_from: effectiveDate, valid_to: null, created_at: new Date().toISOString() });
+        }
+        return Promise.resolve([]);
+      }
       const [orgId, type, subId, tgtId, vFrom] = values;
       const newRow = {
         id: `asgn-${assignments.length + 1}`,
@@ -94,14 +109,21 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
     }
 
     // UPDATE employees SET area_id
-    if (text.startsWith('UPDATE employees SET area_id = ?')) {
-      const targetAreaId = values[0];
-      const orgId = values[1];
+    if (text.startsWith('UPDATE employees e')) {
+      const [today, , , , orgId, employeeIds = []] = values;
       for (const e of employees) {
-        if (e.organization_id === orgId) {
-          e.area_id = targetAreaId;
+        if (e.organization_id === orgId && employeeIds.includes(e.id)) {
+          e.area_id = assignments.filter((a) => a.organization_id === orgId
+            && a.assignment_type === 'EMPLOYEE_AREA' && a.subject_id === e.id
+            && a.valid_from <= today && (!a.valid_to || a.valid_to >= today))
+            .sort((a, b) => b.valid_from.localeCompare(a.valid_from))[0]?.target_id ?? null;
         }
       }
+      return Promise.resolve([]);
+    }
+
+    if (text.startsWith('UPDATE employee_area_periods') || text.startsWith('DELETE FROM employee_area_periods')
+      || text.startsWith('SELECT pg_advisory_xact_lock') || text.startsWith('DELETE FROM operational_assignments')) {
       return Promise.resolve([]);
     }
 
@@ -114,6 +136,12 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
     return Promise.resolve([]);
   };
 
+  sql.transaction = async (build) => {
+    const results = [];
+    for (const query of build(sql)) results.push(await query);
+    return results;
+  };
+
   return { sql, assignments, employees, areas, memberships, auditEvents };
 }
 
@@ -123,18 +151,21 @@ describe('POST /api/assignments/bulk-move', () => {
       users: [
         { id: 'usr-admin', email: 'admin@example.com', name: 'Admin', tokenHash: hash(tokenAdmin) },
         { id: 'usr-emp', email: 'emp@example.com', name: 'Emp', tokenHash: hash(tokenEmployee) },
+        { id: 'usr-owner', email: 'owner@example.com', name: 'Owner', tokenHash: hash(tokenOwner) },
       ],
       memberships: [
         { user_id: 'usr-admin', organization_id: 'org-1', role: 'ADMIN' },
         { user_id: 'usr-emp', organization_id: 'org-1', role: 'EMPLOYEE' },
+        { user_id: 'usr-owner', organization_id: 'org-1', role: 'OWNER' },
       ],
       areas: [
         { id: 'area-ops', organization_id: 'org-1', name: 'Operaciones' },
         { id: 'area-sec', organization_id: 'org-1', name: 'Seguridad' },
       ],
       employees: [
-        { id: 'emp-1', organization_id: 'org-1', name: 'John Doe', status: 'active', area_id: 'area-ops' },
+        { id: 'emp-1', organization_id: 'org-1', name: 'John Doe', status: 'active', area_id: 'area-ops', user_id: 'usr-owner' },
         { id: 'emp-2', organization_id: 'org-1', name: 'Jane Smith', status: 'active', area_id: 'area-ops' },
+        { id: 'emp-3', organization_id: 'org-1', name: 'Unselected', status: 'active', area_id: 'area-ops' },
       ],
       assignments: [
         {
@@ -155,6 +186,10 @@ describe('POST /api/assignments/bulk-move', () => {
           valid_from: '2026-01-01',
           valid_to: null,
         },
+        {
+          id: 'asgn-3', organization_id: 'org-1', assignment_type: 'EMPLOYEE_AREA',
+          subject_id: 'emp-3', target_id: 'area-ops', valid_from: '2026-01-01', valid_to: null,
+        },
       ],
     });
   });
@@ -163,7 +198,7 @@ describe('POST /api/assignments/bulk-move', () => {
     const res = makeRes();
     await handler({
       method: 'POST',
-      headers: { cookie: `anclora_session=${tokenAdmin}` },
+      headers: { cookie: `anclora_session=${tokenOwner}` },
       body: {
         employeeIds: ['emp-1', 'emp-2'],
         targetAreaId: 'area-sec',
@@ -180,12 +215,15 @@ describe('POST /api/assignments/bulk-move', () => {
     });
 
     // Old assignments closed
-    expect(state.assignments.find((a) => a.id === 'asgn-1').valid_to).toBe('2026-09-01');
-    expect(state.assignments.find((a) => a.id === 'asgn-2').valid_to).toBe('2026-09-01');
+    expect(state.assignments.find((a) => a.id === 'asgn-1').valid_to).toBe('2026-08-31');
+    expect(state.assignments.find((a) => a.id === 'asgn-2').valid_to).toBe('2026-08-31');
 
     // Employees updated
     expect(state.employees.find((e) => e.id === 'emp-1').area_id).toBe('area-sec');
     expect(state.employees.find((e) => e.id === 'emp-2').area_id).toBe('area-sec');
+    expect(state.employees.find((e) => e.id === 'emp-3').area_id).toBe('area-ops');
+    expect(state.assignments.find((a) => a.id === 'asgn-3').valid_to).toBeNull();
+    expect(state.memberships.find((m) => m.user_id === 'usr-owner').role).toBe('OWNER');
 
     // Audit event recorded
     expect(state.auditEvents.length).toBeGreaterThan(0);

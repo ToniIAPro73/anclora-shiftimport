@@ -209,6 +209,11 @@ function App() {
   // in flight: null conflates "guest" with "not resolved yet", and rendering
   // on an indeterminate state is what produces partial-auth flashes.
   const [authResolved, setAuthResolved] = useState(false);
+  const [calendarBootstrapLoading, setCalendarBootstrapLoading] = useState(false);
+  // React.StrictMode replays mount effects in development. Share the first
+  // bootstrap so a multi-organization account does not resolve its session
+  // twice before the shell starts organization-scoped hydration.
+  const sessionBootstrapRef = useRef<ReturnType<typeof fetchResolvedSession> | null>(null);
   // Bumped on every transition to unauthenticated: async auth work started
   // before the transition (bootstrap, post-login hydration) must never write
   // state afterwards, or it would resurrect org data into the guest view.
@@ -335,12 +340,24 @@ function App() {
     // PLANNER in an organization with active areas can render the explicit
     // blocked state instead of treating the expected employee-list 403 as a
     // dead session.
-    const orgAreas = await listRemoteAreas();
-    const plannerNeedsArea = nextSession.role === 'PLANNER'
-      && !nextSession.memberships.find((membership) => membership.organizationId === nextSession.organizationId)?.scopedAreaId
-      && orgAreas.some((area) => area.active);
     const employeeUnlinked = nextSession.role === 'EMPLOYEE' && !nextSession.employeeId;
-    const orgEmployees = plannerNeedsArea || employeeUnlinked ? [] : await listRemoteEmployees();
+    let orgAreas: RemoteArea[];
+    let orgEmployees: RemoteEmployee[];
+    let plannerNeedsArea = false;
+    if (nextSession.role === 'PLANNER') {
+      // Planner employee access depends on active areas, so preserve this
+      // order when deciding whether the roster endpoint is allowed.
+      orgAreas = await listRemoteAreas();
+      plannerNeedsArea = !nextSession.memberships
+        .find((membership) => membership.organizationId === nextSession.organizationId)?.scopedAreaId
+        && orgAreas.some((area) => area.active);
+      orgEmployees = plannerNeedsArea ? [] : await listRemoteEmployees();
+    } else {
+      [orgAreas, orgEmployees] = await Promise.all([
+        listRemoteAreas(),
+        employeeUnlinked ? Promise.resolve([]) : listRemoteEmployees(),
+      ]);
+    }
     if (epoch !== authEpochRef.current) {
       return; // logged out (or session invalidated) while this was in flight
     }
@@ -381,14 +398,21 @@ function App() {
 
     if (!initialEmployeeId) {
       setShifts([]);
+      setCalendarBootstrapLoading(false);
+      setAuthResolved(true);
       return;
     }
 
+    // Organization identity and roster are enough to use the workspace. Do
+    // not keep navigation and team management behind the slower calendar API.
+    setCalendarBootstrapLoading(true);
+    setAuthResolved(true);
     const remoteShifts = await loadRemoteShifts(initialEmployeeId);
     if (epoch !== authEpochRef.current) {
       return;
     }
     setShifts(remoteShifts);
+    setCalendarBootstrapLoading(false);
 
     const formatProfileMigrationState = window.localStorage.getItem(FORMAT_PROFILE_MIGRATION_DONE_KEY);
     if (!formatProfileMigrationState && loadFormatProfiles().length > 0) {
@@ -401,7 +425,7 @@ function App() {
 
     const hydrateShifts = async () => {
       try {
-        const resolved = await fetchResolvedSession();
+        const resolved = await (sessionBootstrapRef.current ??= fetchResolvedSession());
         if (cancelled) {
           return;
         }
@@ -433,6 +457,7 @@ function App() {
         }
 
         setShifts(nextShifts);
+        setCalendarBootstrapLoading(false);
         // First-run guide: only for genuinely new users (shouldShowOnboarding
         // silently completes the record for pre-existing users with shifts).
         if (shouldShowOnboarding(nextShifts.length)) {
@@ -455,6 +480,7 @@ function App() {
         setEmployees([]);
         setAreas([]);
         setShifts([]);
+        setCalendarBootstrapLoading(false);
         if (routeRef.current !== '/' && routeRef.current !== '/pricing' && routeRef.current !== '/accept-invitation') {
           navigate('/login');
         }
@@ -2388,6 +2414,12 @@ function App() {
 
         {!accountIncomplete && !needsOrgChoice && (
           <>
+        {session && calendarBootstrapLoading ? (
+          <div className="calendar-stage" role="status" data-testid="calendar-bootstrap-loading">
+            {t('common.loading')}
+          </div>
+        ) : (
+        <>
         <section className="calendar-stage">
           <MonthGrid
             year={currentYear}
@@ -2469,6 +2501,8 @@ function App() {
               setCalendarDataVersion((value) => value + 1);
             }}
           />
+        )}
+        </>
         )}
           </>
         )}
