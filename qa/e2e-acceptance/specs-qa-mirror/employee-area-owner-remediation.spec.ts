@@ -19,7 +19,10 @@ const fixture = fixtureAvailable
   ? JSON.parse(readFileSync(FIXTURE_FILE, 'utf8')) as Fixture
   : { organizationId: '', userId: '', personId: '', employeeId: '', areaOneId: '', areaTwoId: '' };
 
-async function withDb<T>(fn: (db: any) => Promise<T>): Promise<T> {
+type QaLibModule = Awaited<ReturnType<typeof qaLib>>;
+type QaDb = Awaited<ReturnType<QaLibModule['connect']>>;
+
+async function withDb<T>(fn: (db: QaDb) => Promise<T>): Promise<T> {
   const lib = await qaLib();
   const db = await lib.connect();
   try { return await fn(db); } finally { await db.end(); }
