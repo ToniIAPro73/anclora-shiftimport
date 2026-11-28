@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { HttpError } from './auth.js';
 import { ACTIONS, can } from './authorization.js';
-import { assertEmployeeInScope, mapShiftRow, recordAuditEvent } from './data.js';
+import { NO_AREA_FILTER, assertEmployeeInScope, mapShiftRow, recordAuditEvent } from './data.js';
 import {
   CHANGE_TYPES,
   PROVENANCE,
@@ -857,7 +857,33 @@ export async function getEffectiveStats(sql, ctx, employeeId, year, { today = ge
   const to = `${numericYear}-12-31`;
   const dataFrom = activeOperationalTarget && activeOperationalTarget.periodStart < from ? activeOperationalTarget.periodStart : from;
   const dataTo = activeOperationalTarget && activeOperationalTarget.periodEnd > to ? activeOperationalTarget.periodEnd : to;
-  const rows = areaId
+  const rows = areaId === NO_AREA_FILTER
+    ? await sql`
+        SELECT id, TO_CHAR(date, 'YYYY-MM-DD') AS date, start_time, end_time, shift_type, location,
+               counts_as_work, layer, provenance, legacy_origin, duty_role, effective_state, plan_revision,
+               created_at, import_id, change_id
+        FROM shifts
+        WHERE organization_id = ${ctx.organizationId} AND employee_id = ${targetEmployeeId}
+          AND area_id IS NULL
+          AND date BETWEEN ${dataFrom} AND ${dataTo}
+          AND (effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
+               OR (effective_state = 'METADATA_ONLY' AND shift_type = 'JT'))
+          AND (schedule_version_id IS NULL OR NOT EXISTS (
+            SELECT 1
+            FROM schedule_versions current_version
+            JOIN schedule_versions newer
+              ON newer.schedule_id = current_version.schedule_id
+             AND newer.version_number > current_version.version_number
+             AND newer.status IN ('PUBLISHED', 'LOCKED', 'COMPLETED')
+            JOIN shift_assignments newer_assignment
+              ON newer_assignment.schedule_version_id = newer.id
+             AND newer_assignment.employee_id = shifts.employee_id
+             AND newer_assignment.date = shifts.date
+            WHERE current_version.id = shifts.schedule_version_id
+          ))
+        ORDER BY date ASC, start_time ASC NULLS FIRST, id ASC
+      `
+    : areaId
     ? await sql`
         SELECT id, TO_CHAR(date, 'YYYY-MM-DD') AS date, start_time, end_time, shift_type, location,
                counts_as_work, layer, provenance, legacy_origin, duty_role, effective_state, plan_revision,

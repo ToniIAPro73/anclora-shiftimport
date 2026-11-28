@@ -1,11 +1,12 @@
 import { getSql, requireOrgContext, resolveContext } from '../_lib/auth.js';
-import { createEmployee, deleteEmployee, findEmployeeMatch, listEmployees, updateEmployee, updateEmployeeName } from '../_lib/data.js';
+import { createEmployee, deleteEmployee, findEmployeeMatch, listEmployeeIdsWithShiftsInArea, listEmployees, updateEmployee, updateEmployeeName } from '../_lib/data.js';
 import { handleError, sendJson } from '../_lib/http.js';
 
 /**
  * GET  /api/employees                — org-scoped list (EMPLOYEE sees only self)
  * GET  /api/employees?areaId=X       — list filtered by area (ADMIN/OWNER dashboard
  *                                      area context; ignored for EMPLOYEE)
+ * GET  /api/employees?shiftsAreaId=X|__none__&from=&to= — ids with shifts in that area (or without area) in the range
  * GET  /api/employees?match=1        — matching for the importer (body-less:
  *                                      externalId/name as query params)
  * POST /api/employees                — create (ADMIN+, inline alta flow);
@@ -29,6 +30,16 @@ export default async function handler(req, res) {
           sourceSystem: req.query?.sourceSystem,
         });
         return sendJson(res, 200, result);
+      }
+      // Historical roster: employees with shifts in an area (or without area,
+      // shiftsAreaId=__none__) during [from, to], independent of current assignments.
+      if (req.query?.shiftsAreaId) {
+        const employeeIds = await listEmployeeIdsWithShiftsInArea(sql, ctx, {
+          areaId: String(req.query.shiftsAreaId).trim(),
+          from: req.query?.from,
+          to: req.query?.to,
+        });
+        return sendJson(res, 200, { employeeIds });
       }
       const employees = await listEmployees(sql, ctx, {
         areaId: String(req.query?.areaId ?? '').trim() || null,

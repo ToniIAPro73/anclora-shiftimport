@@ -2341,6 +2341,44 @@ export async function refineHistoryFlags(sql, ctx, shifts) {
   });
 }
 
+/**
+ * Area filter sentinel for historical "no area" data: shifts whose own
+ * area_id IS NULL, regardless of the employee's current assignments.
+ */
+export const NO_AREA_FILTER = '__none__';
+
+/**
+ * Historical roster for the calendar area filter: employees with effective
+ * shifts in [from, to] whose own area_id is `areaId` (or NULL for
+ * NO_AREA_FILTER), whatever their current area assignments are. Organization
+ * scope only (the OWNER/ADMIN area selector); narrower scopes get [].
+ */
+export async function listEmployeeIdsWithShiftsInArea(sql, ctx, { areaId, from, to } = {}) {
+  const scope = await resolveEffectiveAccessScope(sql, ctx);
+  if (scope.type !== 'ORGANIZATION') return [];
+  const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+  if (!areaId || !isoDate.test(String(from ?? '')) || !isoDate.test(String(to ?? ''))) {
+    throw new HttpError(400, 'shiftsAreaId, from and to (YYYY-MM-DD) are required');
+  }
+  if (areaId !== NO_AREA_FILTER) await assertAreaInOrg(sql, ctx, areaId);
+  const rows = areaId === NO_AREA_FILTER
+    ? await sql`
+        SELECT DISTINCT employee_id FROM shifts
+        WHERE organization_id = ${ctx.organizationId}
+          AND area_id IS NULL
+          AND date BETWEEN ${from}::date AND ${to}::date
+          AND effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
+      `
+    : await sql`
+        SELECT DISTINCT employee_id FROM shifts
+        WHERE organization_id = ${ctx.organizationId}
+          AND area_id = ${areaId}
+          AND date BETWEEN ${from}::date AND ${to}::date
+          AND effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
+      `;
+  return rows.map((row) => row.employee_id);
+}
+
 export async function listShifts(sql, ctx, requestedEmployeeId, { areaId = null } = {}) {
   const scope = await resolveEffectiveAccessScope(sql, ctx);
   if (scope.type === 'AREA' && areaId && areaId !== scope.areaId) {
@@ -2352,7 +2390,37 @@ export async function listShifts(sql, ctx, requestedEmployeeId, { areaId = null 
   const effectiveAreaId = scope.type === 'AREA' ? scope.areaId : areaId;
   if (employeeId) {
     await assertEmployeeInScope(sql, ctx, employeeId);
-    const rows = effectiveAreaId
+    const rows = effectiveAreaId === NO_AREA_FILTER
+      ? await sql`
+          SELECT id, organization_id, employee_id, import_id, area_id,
+                 TO_CHAR(date, 'YYYY-MM-DD') AS date,
+                 start_time, end_time, location, origin, shift_type, counts_as_work,
+                 layer, provenance, legacy_origin, duty_role, effective_state, plan_revision, change_id, time_off_request_id, created_at,
+                 EXISTS (
+                   SELECT 1 FROM shifts h
+                   WHERE h.organization_id = shifts.organization_id AND h.employee_id = shifts.employee_id
+                     AND h.date = shifts.date AND h.effective_state IN ('SUPERSEDED', 'ABSORBED')
+                 ) AS has_history
+          FROM shifts
+          WHERE organization_id = ${ctx.organizationId} AND employee_id = ${employeeId}
+            AND area_id IS NULL
+            AND effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
+            AND (schedule_version_id IS NULL OR NOT EXISTS (
+              SELECT 1
+              FROM schedule_versions current_version
+              JOIN schedule_versions newer
+                ON newer.schedule_id = current_version.schedule_id
+               AND newer.version_number > current_version.version_number
+               AND newer.status IN ('PUBLISHED', 'LOCKED', 'COMPLETED')
+              JOIN shift_assignments newer_assignment
+                ON newer_assignment.schedule_version_id = newer.id
+               AND newer_assignment.employee_id = shifts.employee_id
+               AND newer_assignment.date = shifts.date
+              WHERE current_version.id = shifts.schedule_version_id
+            ))
+          ORDER BY date ASC, start_time ASC, id ASC
+        `
+      : effectiveAreaId
       ? await sql`
           SELECT id, organization_id, employee_id, import_id, area_id,
                  TO_CHAR(date, 'YYYY-MM-DD') AS date,
@@ -2414,7 +2482,9 @@ export async function listShifts(sql, ctx, requestedEmployeeId, { areaId = null 
   }
 
   // Organization-scope or area-scope planner without employee filter.
-  const rows = effectiveAreaId
+  const noAreaOnly = effectiveAreaId === NO_AREA_FILTER;
+  const orgAreaId = noAreaOnly ? null : effectiveAreaId;
+  const rows = orgAreaId
     ? await sql`
         SELECT id, organization_id, employee_id, import_id, area_id,
                TO_CHAR(date, 'YYYY-MM-DD') AS date,
@@ -2427,7 +2497,7 @@ export async function listShifts(sql, ctx, requestedEmployeeId, { areaId = null 
                  ) AS has_history
         FROM shifts
         WHERE organization_id = ${ctx.organizationId}
-          AND area_id = ${effectiveAreaId}
+          AND area_id = ${orgAreaId}
           AND effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
           AND (schedule_version_id IS NULL OR NOT EXISTS (
             SELECT 1
@@ -2472,7 +2542,8 @@ export async function listShifts(sql, ctx, requestedEmployeeId, { areaId = null 
           ))
         ORDER BY date ASC, start_time ASC, id ASC
       `;
-  return refineHistoryFlags(sql, ctx, rows.map(mapShiftRow));
+  const scopedRows = noAreaOnly ? rows.filter((row) => row.area_id == null) : rows;
+  return refineHistoryFlags(sql, ctx, scopedRows.map(mapShiftRow));
 }
 
 /**
