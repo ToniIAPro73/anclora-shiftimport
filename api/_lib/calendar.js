@@ -829,7 +829,7 @@ export async function getDayHistory(sql, ctx, employeeId, date) {
 }
 
 /** Server-side effective statistics + contract evaluation for one year. */
-export async function getEffectiveStats(sql, ctx, employeeId, year, { today = getOperationalDate(), month = null } = {}) {
+export async function getEffectiveStats(sql, ctx, employeeId, year, { today = getOperationalDate(), month = null, areaId = null } = {}) {
   const targetEmployeeId = ctx.role === 'EMPLOYEE' ? ctx.employeeId : employeeId;
   if (!targetEmployeeId) throw badRequest('employeeId is required', 'EMPLOYEE_REQUIRED');
   const numericYear = Number(year);
@@ -857,30 +857,56 @@ export async function getEffectiveStats(sql, ctx, employeeId, year, { today = ge
   const to = `${numericYear}-12-31`;
   const dataFrom = activeOperationalTarget && activeOperationalTarget.periodStart < from ? activeOperationalTarget.periodStart : from;
   const dataTo = activeOperationalTarget && activeOperationalTarget.periodEnd > to ? activeOperationalTarget.periodEnd : to;
-  const rows = await sql`
-    SELECT id, TO_CHAR(date, 'YYYY-MM-DD') AS date, start_time, end_time, shift_type, location,
-           counts_as_work, layer, provenance, legacy_origin, duty_role, effective_state, plan_revision,
-           created_at, import_id, change_id
-    FROM shifts
-    WHERE organization_id = ${ctx.organizationId} AND employee_id = ${targetEmployeeId}
-      AND date BETWEEN ${dataFrom} AND ${dataTo}
-      AND (effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
-           OR (effective_state = 'METADATA_ONLY' AND shift_type = 'JT'))
-      AND (schedule_version_id IS NULL OR NOT EXISTS (
-        SELECT 1
-        FROM schedule_versions current_version
-        JOIN schedule_versions newer
-          ON newer.schedule_id = current_version.schedule_id
-         AND newer.version_number > current_version.version_number
-         AND newer.status IN ('PUBLISHED', 'LOCKED', 'COMPLETED')
-        JOIN shift_assignments newer_assignment
-          ON newer_assignment.schedule_version_id = newer.id
-         AND newer_assignment.employee_id = shifts.employee_id
-         AND newer_assignment.date = shifts.date
-        WHERE current_version.id = shifts.schedule_version_id
-      ))
-    ORDER BY date ASC, start_time ASC NULLS FIRST, id ASC
-  `;
+  const rows = areaId
+    ? await sql`
+        SELECT id, TO_CHAR(date, 'YYYY-MM-DD') AS date, start_time, end_time, shift_type, location,
+               counts_as_work, layer, provenance, legacy_origin, duty_role, effective_state, plan_revision,
+               created_at, import_id, change_id
+        FROM shifts
+        WHERE organization_id = ${ctx.organizationId} AND employee_id = ${targetEmployeeId}
+          AND area_id = ${areaId}
+          AND date BETWEEN ${dataFrom} AND ${dataTo}
+          AND (effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
+               OR (effective_state = 'METADATA_ONLY' AND shift_type = 'JT'))
+          AND (schedule_version_id IS NULL OR NOT EXISTS (
+            SELECT 1
+            FROM schedule_versions current_version
+            JOIN schedule_versions newer
+              ON newer.schedule_id = current_version.schedule_id
+             AND newer.version_number > current_version.version_number
+             AND newer.status IN ('PUBLISHED', 'LOCKED', 'COMPLETED')
+            JOIN shift_assignments newer_assignment
+              ON newer_assignment.schedule_version_id = newer.id
+             AND newer_assignment.employee_id = shifts.employee_id
+             AND newer_assignment.date = shifts.date
+            WHERE current_version.id = shifts.schedule_version_id
+          ))
+        ORDER BY date ASC, start_time ASC NULLS FIRST, id ASC
+      `
+    : await sql`
+        SELECT id, TO_CHAR(date, 'YYYY-MM-DD') AS date, start_time, end_time, shift_type, location,
+               counts_as_work, layer, provenance, legacy_origin, duty_role, effective_state, plan_revision,
+               created_at, import_id, change_id
+        FROM shifts
+        WHERE organization_id = ${ctx.organizationId} AND employee_id = ${targetEmployeeId}
+          AND date BETWEEN ${dataFrom} AND ${dataTo}
+          AND (effective_state IN ('EFFECTIVE', 'REQUIRES_REVIEW')
+               OR (effective_state = 'METADATA_ONLY' AND shift_type = 'JT'))
+          AND (schedule_version_id IS NULL OR NOT EXISTS (
+            SELECT 1
+            FROM schedule_versions current_version
+            JOIN schedule_versions newer
+              ON newer.schedule_id = current_version.schedule_id
+             AND newer.version_number > current_version.version_number
+             AND newer.status IN ('PUBLISHED', 'LOCKED', 'COMPLETED')
+            JOIN shift_assignments newer_assignment
+              ON newer_assignment.schedule_version_id = newer.id
+             AND newer_assignment.employee_id = shifts.employee_id
+             AND newer_assignment.date = shifts.date
+            WHERE current_version.id = shifts.schedule_version_id
+          ))
+        ORDER BY date ASC, start_time ASC NULLS FIRST, id ASC
+      `;
   const auditChanges = await sql`
     SELECT TO_CHAR(date, 'YYYY-MM-DD') AS date, after_state, created_at
     FROM calendar_changes

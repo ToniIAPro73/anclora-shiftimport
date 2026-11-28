@@ -4,13 +4,15 @@
  * these domain properties are derived from the canonical type and interval.
  */
 const ABSENCE_TYPES = new Set(['ausencia', 'ausencias', 'absence', 'absences']);
-const FULL_DAY_TYPES = new Set(['libre', 'día libre', 'dia libre', 'day off', 'off', 'vacaciones', 'baja', 'leave', 'sick leave']);
+const AREA_REST_TYPES = new Set(['libre', 'día libre', 'dia libre', 'day off', 'off']);
+const GLOBAL_ABSENCE_FULL_DAY_TYPES = new Set(['vacaciones', 'baja', 'leave', 'sick leave']);
+const FULL_DAY_TYPES = new Set([...AREA_REST_TYPES, ...GLOBAL_ABSENCE_FULL_DAY_TYPES]);
 
 export function canonicalShiftType(value) {
   const type = String(value ?? '').trim();
   const normalized = type.toLowerCase();
   if (ABSENCE_TYPES.has(normalized)) return 'Ausencia';
-  if (normalized === 'día libre' || normalized === 'dia libre' || normalized === 'day off' || normalized === 'off') return 'Libre';
+  if (AREA_REST_TYPES.has(normalized)) return 'Libre';
   if (normalized === 'vac' || normalized === 'vac.') return 'Vacaciones';
   return type || 'Regular';
 }
@@ -37,6 +39,15 @@ export function getShiftSemantics({ shiftType, countsAsWork, startTime, endTime 
   };
 }
 
+function isAreaSpecificRest(semantics) {
+  return AREA_REST_TYPES.has(String(semantics?.type ?? '').toLowerCase());
+}
+
+function isGlobalAbsenceType(semantics) {
+  const normalized = String(semantics?.type ?? '').toLowerCase();
+  return ABSENCE_TYPES.has(normalized) || GLOBAL_ABSENCE_FULL_DAY_TYPES.has(normalized);
+}
+
 export function rangesOverlap(startTime, endTime, existingStartTime, existingEndTime) {
   const toMinutes = (value) => {
     const [hours, minutes] = String(value).slice(0, 5).split(':').map(Number);
@@ -53,9 +64,18 @@ export function rangesOverlap(startTime, endTime, existingStartTime, existingEnd
 
 export function findAssignmentConflict(existingRows, incoming, excludeId = null) {
   const incomingSemantics = getShiftSemantics(incoming);
+  const incomingAreaId = incoming?.areaId ?? incoming?.area_id ?? null;
   for (const existing of existingRows) {
     if (excludeId && existing.id === excludeId) continue;
     const existingSemantics = getShiftSemantics(existing);
+    const existingAreaId = existing?.areaId ?? existing?.area_id ?? null;
+    const differentAreas = Boolean(incomingAreaId && existingAreaId && incomingAreaId !== existingAreaId);
+    // Area-specific rest (Libre) only blocks records within the same area;
+    // global absences (Vacaciones, Baja, Ausencia) and timed overlaps apply across all areas.
+    if (differentAreas && (isAreaSpecificRest(incomingSemantics) || isAreaSpecificRest(existingSemantics))
+      && !isGlobalAbsenceType(incomingSemantics) && !isGlobalAbsenceType(existingSemantics)) {
+      continue;
+    }
     if (incomingSemantics.exclusive || existingSemantics.exclusive) {
       return {
         code: 'FULL_DAY_CONFLICT',

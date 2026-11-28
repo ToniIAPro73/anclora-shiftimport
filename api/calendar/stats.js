@@ -12,12 +12,13 @@ export default async function handler(req, res) {
     const ctx = requireOrgContext(await resolveContext(req, sql));
 
     if (req.method === 'GET') {
+      const areaId = String(req.query?.areaId ?? '').trim() || null;
       const stats = await getEffectiveStats(
         sql,
         ctx,
         String(req.query?.employeeId ?? '').trim(),
         req.query?.year,
-        { month: req.query?.month ?? null },
+        { month: req.query?.month ?? null, areaId },
       );
       return sendJson(res, 200, stats);
     }

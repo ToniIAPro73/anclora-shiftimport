@@ -46,6 +46,8 @@ interface MonthGridProps {
   onAnnotationsChanged?: () => void;
   /** Own vacation requests still awaiting a decision (visual layer only: they never count in the statistics). */
   pendingTimeOff?: ReadonlyArray<{ id: string; startDate: string; endDate: string }>;
+  /** Disables shift creation controls (e.g. when no eligible employee is selected). */
+  createDisabled?: boolean;
 }
 
 export const MonthGrid = ({
@@ -67,6 +69,7 @@ export const MonthGrid = ({
   canEditAnnotations = false,
   onAnnotationsChanged,
   pendingTimeOff = [],
+  createDisabled = false,
 }: MonthGridProps) => {
   const { locale, t, tl } = useI18n();
   const weekStartsOn = getWeekStartsOn(locale);
@@ -223,8 +226,8 @@ export const MonthGrid = ({
       changed: provenanceEnabled && dayShifts.some((shift) => shift.layer === 'CHANGE' || shift.hasHistory === true),
       pendingVacation: pendingTimeOff.some((request) => request.startDate <= selectedAgendaDate && selectedAgendaDate <= request.endDate) && !hasVacation,
     };
-    return { date: selectedAgendaDate, shifts: current, extras, addDisabled: action === 'DISABLED', addBlockedReason };
-  }, [isCompact, shifts, selectedAgendaDate, todayISO, role, editableScheduleDates, t, annotations, provenanceEnabled, pendingTimeOff]);
+    return { date: selectedAgendaDate, shifts: current, extras, addDisabled: createDisabled || action === 'DISABLED', addBlockedReason };
+  }, [isCompact, shifts, selectedAgendaDate, todayISO, role, editableScheduleDates, t, annotations, provenanceEnabled, pendingTimeOff, createDisabled]);
 
   /** Opens the day detail from the panel; focus returns to the control that opened it. */
   const openDayDetailFromPanel = (date: string) => {
@@ -277,7 +280,7 @@ export const MonthGrid = ({
             const actionInput = { date: iso, today: todayISO, role, hasEditableSchedule: editableScheduleDates.has(iso), hasVacation: hasVacationShift };
             const action = getCalendarAction(actionInput);
             const reason = calendarActionReason(action, actionInput);
-            const actionDisabled = action === 'DISABLED';
+            const actionDisabled = createDisabled || action === 'DISABLED';
             const actionLabel = reason === 'employee_future'
               ? t('calendar.employeeFutureBlocked')
               : reason === 'no_schedule'

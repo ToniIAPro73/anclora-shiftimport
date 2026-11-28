@@ -23,6 +23,7 @@ export interface Shift {
   origin: ShiftOrigin;
   sourceFormat?: ShiftSourceFormat;
   employeeId?: string;
+  areaId?: string | null;
   acknowledgementStatus?: 'PENDING' | 'ACKNOWLEDGED';
   acknowledgedAt?: string | null;
   /** Legacy storage metadata; it never selects CURRENT. */

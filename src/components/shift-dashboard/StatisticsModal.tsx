@@ -46,6 +46,8 @@ interface StatisticsModalProps {
   onClose: () => void;
   /** Backend sessions load the effective engine from the API; null = local-first. */
   employeeId: string | null;
+  /** Optional active area filter (multi-area employees or area-scoped dashboard). */
+  areaId?: string | null;
   /** Retained for older callers; objective accounting now comes from the annual target. */
   employeeExternalId?: string | null;
   organizationId?: string | null;
@@ -285,7 +287,7 @@ function TargetPanel({
  * is counted and future planned hours are never reported as realised.
  */
 export function StatisticsModal({
-  isOpen, onClose, employeeId, year, month, monthLabel, today, target, canConfigureTarget,
+  isOpen, onClose, employeeId, areaId = null, year, month, monthLabel, today, target, canConfigureTarget,
   showContract, refreshKey = 0, localMonthShifts, localYearShifts, onConfigureTarget,
 }: StatisticsModalProps) {
   const { t, locale } = useI18n();
@@ -300,12 +302,12 @@ export function StatisticsModal({
     let cancelled = false;
     setLoading(true);
     setFailed(false);
-    loadCalendarStats(employeeId, year, month + 1)
+    loadCalendarStats(employeeId, year, month + 1, areaId)
       .then((stats) => { if (!cancelled) setRemote(stats); })
       .catch(() => { if (!cancelled) setFailed(true); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [isOpen, employeeId, year, month, refreshKey, attempt]);
+  }, [isOpen, employeeId, areaId, year, month, refreshKey, attempt]);
 
   useEffect(() => { if (isOpen) setTab('month'); }, [isOpen]);
 

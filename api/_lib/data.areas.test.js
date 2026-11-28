@@ -53,11 +53,33 @@ const employeeRow = (id, org, over = {}) => ({
   ...over,
 });
 
-function makeFakeSql({ employees = [], imports = [], shifts = [], areas = [], users = [] } = {}) {
+function makeFakeSql({ employees = [], imports = [], shifts = [], areas = [], users = [], employeeAreaPeriods = [] } = {}) {
   const calls = [];
   const sql = (strings, ...values) => {
     const text = strings.join(' ? ').replace(/\s+/g, ' ').trim();
     calls.push({ text, values });
+
+    if (text.startsWith('SELECT area_id FROM employee_area_periods')) {
+      const [orgId, empId, targetDate] = values;
+      return Promise.resolve(
+        employeeAreaPeriods.filter((p) => (
+          p.organization_id === orgId
+          && p.employee_profile_id === empId
+          && p.valid_from <= targetDate
+          && (!p.valid_to || p.valid_to >= targetDate)
+        )),
+      );
+    }
+    if (text.startsWith('SELECT 1 FROM employee_area_periods')) {
+      const [orgId, empId] = values;
+      return Promise.resolve(
+        employeeAreaPeriods.some((p) => p.organization_id === orgId && p.employee_profile_id === empId) ? [{ '?column?': 1 }] : [],
+      );
+    }
+    if (text.startsWith('SELECT employee_profile_id, area_id, is_primary FROM employee_area_periods')) {
+      const orgId = values[0];
+      return Promise.resolve(employeeAreaPeriods.filter((p) => p.organization_id === orgId));
+    }
 
     if (text.startsWith('SELECT id, name, code FROM areas')) {
       return Promise.resolve(areas.filter((a) => a.organization_id === values[0] && a.active !== false));
@@ -179,6 +201,11 @@ function makeFakeSql({ employees = [], imports = [], shifts = [], areas = [], us
       };
       imports.push(row);
       return Promise.resolve([row]);
+    }
+    if (text.includes('FROM shifts') && text.includes('AND employee_id =') && text.includes('AND date =')) {
+      return Promise.resolve(shifts.filter(
+        (s) => s.organization_id === values[0] && s.employee_id === values[1] && s.date === values[2],
+      ));
     }
     if (text.includes('FROM shifts') && text.includes('AND area_id =')) {
       return Promise.resolve(shifts.filter(
@@ -377,7 +404,7 @@ describe('areas: area-scoped imports + shift snapshot', () => {
 
   it('shift inherits area from area-scoped import', async () => {
     const { sql } = makeFakeSql({
-      employees: [employeeRow(EMP_A1, ORG_A)],
+      employees: [employeeRow(EMP_A1, ORG_A, { area_id: AREA_OPS })],
       imports: [{ id: 'imp-1', organization_id: ORG_A, area_id: AREA_OPS }],
     });
     const [saved] = await upsertShifts(sql, adminCtx, [shiftInput({ importId: 'imp-1' })]);
@@ -393,14 +420,59 @@ describe('areas: area-scoped imports + shift snapshot', () => {
     expect(saved.areaId).toBe(AREA_OPS);
   });
 
-  it('explicit shift areaId wins over import/employee area', async () => {
+  it('explicit shift areaId wins over import/employee area when employee belongs to that area', async () => {
     const { sql } = makeFakeSql({
       areas: [areaRow(AREA_OPS, ORG_A), areaRow(AREA_ADM, ORG_A)],
       employees: [employeeRow(EMP_A1, ORG_A, { area_id: AREA_OPS })],
+      employeeAreaPeriods: [
+        { organization_id: ORG_A, employee_profile_id: EMP_A1, area_id: AREA_OPS, valid_from: '2026-01-01', valid_to: null, is_primary: true },
+        { organization_id: ORG_A, employee_profile_id: EMP_A1, area_id: AREA_ADM, valid_from: '2026-01-01', valid_to: null, is_primary: false },
+      ],
       imports: [{ id: 'imp-1', organization_id: ORG_A, area_id: AREA_OPS }],
     });
     const [saved] = await upsertShifts(sql, adminCtx, [shiftInput({ importId: 'imp-1', areaId: AREA_ADM })]);
     expect(saved.areaId).toBe(AREA_ADM);
+  });
+
+  it('rejects shift creation when employee does not belong to the selected area on that date', async () => {
+    const { sql } = makeFakeSql({
+      areas: [areaRow(AREA_OPS, ORG_A), areaRow(AREA_ADM, ORG_A)],
+      employees: [employeeRow(EMP_A1, ORG_A, { area_id: AREA_OPS })],
+      employeeAreaPeriods: [
+        { organization_id: ORG_A, employee_profile_id: EMP_A1, area_id: AREA_OPS, valid_from: '2026-01-01', valid_to: null, is_primary: true },
+      ],
+    });
+    await expect(upsertShifts(sql, adminCtx, [shiftInput({ areaId: AREA_ADM })])).rejects.toMatchObject({
+      status: 422,
+      code: 'EMPLOYEE_AREA_MISMATCH',
+    });
+  });
+
+  it('detects global time overlaps and global absences across areas, while allowing area-specific Libre', async () => {
+    const existingShifts = [
+      { id: 's-ops', organization_id: ORG_A, employee_id: EMP_A1, area_id: AREA_OPS, date: '2026-09-01', start_time: '08:00', end_time: '14:00', shift_type: 'Regular', counts_as_work: true, effective_state: 'EFFECTIVE' },
+      { id: 's-libre', organization_id: ORG_A, employee_id: EMP_A1, area_id: AREA_OPS, date: '2026-09-02', start_time: null, end_time: null, shift_type: 'Libre', counts_as_work: false, effective_state: 'EFFECTIVE' },
+      { id: 's-vac', organization_id: ORG_A, employee_id: EMP_A1, area_id: AREA_OPS, date: '2026-09-03', start_time: null, end_time: null, shift_type: 'Vacaciones', counts_as_work: false, effective_state: 'EFFECTIVE' },
+    ];
+    const { sql } = makeFakeSql({
+      areas: [areaRow(AREA_OPS, ORG_A), areaRow(AREA_ADM, ORG_A)],
+      employees: [employeeRow(EMP_A1, ORG_A, { area_id: AREA_OPS })],
+      employeeAreaPeriods: [
+        { organization_id: ORG_A, employee_profile_id: EMP_A1, area_id: AREA_OPS, valid_from: '2026-01-01', valid_to: null, is_primary: true },
+        { organization_id: ORG_A, employee_profile_id: EMP_A1, area_id: AREA_ADM, valid_from: '2026-01-01', valid_to: null, is_primary: false },
+      ],
+      shifts: existingShifts,
+    });
+    await expect(upsertShifts(sql, adminCtx, [shiftInput({ date: '2026-09-01', startTime: '12:00', endTime: '16:00', areaId: AREA_ADM })])).rejects.toMatchObject({
+      status: 422,
+      code: 'OVERLAP',
+    });
+    await expect(upsertShifts(sql, adminCtx, [shiftInput({ date: '2026-09-03', startTime: '09:00', endTime: '13:00', areaId: AREA_ADM })])).rejects.toMatchObject({
+      status: 422,
+      code: 'FULL_DAY_CONFLICT',
+    });
+    const [savedOnLibre] = await upsertShifts(sql, adminCtx, [shiftInput({ date: '2026-09-02', startTime: '09:00', endTime: '13:00', areaId: AREA_ADM })]);
+    expect(savedOnLibre.areaId).toBe(AREA_ADM);
   });
 
   it('listShifts filters org-wide list by area', async () => {

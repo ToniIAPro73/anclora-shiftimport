@@ -157,16 +157,21 @@ export function EquipoModal({
   const [editingEmployee, setEditingEmployee] = useState<RemoteEmployee | null>(null);
   const [editEmployeeName, setEditEmployeeName] = useState('');
   const [editEmployeeExternalId, setEditEmployeeExternalId] = useState('');
-  const [editEmployeeAreaId, setEditEmployeeAreaId] = useState('');
+  const [editEmployeeAreaIds, setEditEmployeeAreaIds] = useState<string[]>([]);
+  const [editEmployeePrimaryAreaId, setEditEmployeePrimaryAreaId] = useState<string | null>(null);
   const [editEmployeeStatus, setEditEmployeeStatus] = useState<'active' | 'inactive'>('active');
   const [editEmployeeSubmitting, setEditEmployeeSubmitting] = useState(false);
   const [editEmployeeError, setEditEmployeeError] = useState<string | null>(null);
 
   const handleOpenEditEmployee = useCallback((emp: RemoteEmployee) => {
+    const empAreas = emp.areaIds && emp.areaIds.length > 0
+      ? emp.areaIds
+      : (emp.areaId ? [emp.areaId] : []);
     setEditingEmployee(emp);
     setEditEmployeeName(emp.name);
     setEditEmployeeExternalId(emp.externalEmployeeId || '');
-    setEditEmployeeAreaId(emp.areaId || '');
+    setEditEmployeeAreaIds(empAreas);
+    setEditEmployeePrimaryAreaId(emp.areaId && empAreas.includes(emp.areaId) ? emp.areaId : (empAreas[0] ?? null));
     setEditEmployeeStatus(emp.status === 'inactive' ? 'inactive' : 'active');
     setEditEmployeeError(null);
   }, []);
@@ -181,11 +186,15 @@ export function EquipoModal({
     setEditEmployeeSubmitting(true);
     setEditEmployeeError(null);
     try {
+      const primaryId = editEmployeePrimaryAreaId && editEmployeeAreaIds.includes(editEmployeePrimaryAreaId)
+        ? editEmployeePrimaryAreaId
+        : (editEmployeeAreaIds[0] ?? null);
       await updateRemoteEmployee({
         id: editingEmployee.id,
         name: trimmed,
         externalEmployeeId: editEmployeeExternalId.trim() || undefined,
-        areaId: editEmployeeAreaId || null,
+        areaIds: editEmployeeAreaIds,
+        primaryAreaId: primaryId,
         status: editEmployeeStatus,
       });
       onChanged();
@@ -434,8 +443,9 @@ export function EquipoModal({
   const filteredBulkEmployees = useMemo(() => {
     return employees.filter((emp) => {
       if (bulkFilterCurrentArea !== 'all') {
-        if (bulkFilterCurrentArea === 'none' && emp.areaId) return false;
-        if (bulkFilterCurrentArea !== 'none' && emp.areaId !== bulkFilterCurrentArea) return false;
+        const empAreas = emp.areaIds && emp.areaIds.length > 0 ? emp.areaIds : (emp.areaId ? [emp.areaId] : []);
+        if (bulkFilterCurrentArea === 'none' && empAreas.length > 0) return false;
+        if (bulkFilterCurrentArea !== 'none' && !empAreas.includes(bulkFilterCurrentArea)) return false;
       }
       if (bulkSearch.trim()) {
         const q = bulkSearch.trim().toLowerCase();
@@ -528,7 +538,10 @@ export function EquipoModal({
   };
   // Shared by the areas table (desktop/tablet) and the area cards (≤640px).
   const areaStats = (a: { id: string }) => ({
-    empCount: employees.filter((e) => e.areaId === a.id).length,
+    empCount: employees.filter((e) => {
+      const empAreas = e.areaIds && e.areaIds.length > 0 ? e.areaIds : (e.areaId ? [e.areaId] : []);
+      return empAreas.includes(a.id);
+    }).length,
     assignedPlanners: members.filter(
       (m) =>
         m.role === 'PLANNER' &&
@@ -2543,22 +2556,68 @@ export function EquipoModal({
               </div>
 
               <div>
-                <label htmlFor="edit-emp-area" style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.85rem' }}>
+                <span style={{ display: 'block', fontWeight: 600, marginBottom: '6px', fontSize: '0.85rem' }}>
                   {t('teamWorkspace.assignedAreaLabel')}
-                </label>
-                <select
-                  id="edit-emp-area"
-                  className="equipo-modal__select"
-                  style={{ width: '100%' }}
-                  value={editEmployeeAreaId}
-                  onChange={(e) => setEditEmployeeAreaId(e.target.value)}
-                  data-testid="edit-employee-area-select"
-                >
-                  <option value="">{t('teamWorkspace.bulkNoArea')}</option>
-                  {areas.map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
+                </span>
+                {areas.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>{t('teamWorkspace.bulkNoArea')}</p>
+                ) : (
+                  <div
+                    data-testid="edit-employee-areas-list"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      maxHeight: '180px',
+                      overflowY: 'auto',
+                      padding: '8px',
+                      border: '1px solid var(--border-soft)',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    {areas.map((a) => {
+                      const checked = editEmployeeAreaIds.includes(a.id);
+                      const isPrimary = checked && (editEmployeePrimaryAreaId === a.id || (editEmployeeAreaIds.length === 1 && editEmployeeAreaIds[0] === a.id));
+                      return (
+                        <div key={a.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', flex: 1 }}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  const next = [...editEmployeeAreaIds, a.id];
+                                  setEditEmployeeAreaIds(next);
+                                  if (!editEmployeePrimaryAreaId) setEditEmployeePrimaryAreaId(a.id);
+                                } else {
+                                  const next = editEmployeeAreaIds.filter((id) => id !== a.id);
+                                  setEditEmployeeAreaIds(next);
+                                  if (editEmployeePrimaryAreaId === a.id) {
+                                    setEditEmployeePrimaryAreaId(next[0] ?? null);
+                                  }
+                                }
+                              }}
+                              data-testid={`edit-employee-area-checkbox-${a.id}`}
+                            />
+                            <span>{a.name}</span>
+                          </label>
+                          {checked && editEmployeeAreaIds.length > 1 && (
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.78rem', color: isPrimary ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer' }}>
+                              <input
+                                type="radio"
+                                name="edit-employee-primary-area"
+                                checked={isPrimary}
+                                onChange={() => setEditEmployeePrimaryAreaId(a.id)}
+                                data-testid={`edit-employee-primary-area-${a.id}`}
+                              />
+                              <span>Principal</span>
+                            </label>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>

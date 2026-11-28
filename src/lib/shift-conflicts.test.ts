@@ -80,4 +80,12 @@ describe('findShiftConflict', () => {
     const incoming = baseShift({ id: 'b', origin: 'MAN', startTime: '16:00', endTime: '22:00' });
     expect(findShiftConflict(existing, incoming)).toBeNull();
   });
+
+  it('allows area-specific Libre in Area A when adding a shift in Area B, while blocking global Vacaciones across areas', () => {
+    const libreAreaA = baseShift({ id: 'a', areaId: 'area-a', location: 'Libre', shiftType: 'Libre', startTime: '', endTime: '' });
+    const vacAreaA = baseShift({ id: 'v', areaId: 'area-a', location: 'Vacaciones', shiftType: 'Vacaciones', startTime: '', endTime: '' });
+    const workAreaB = baseShift({ id: 'b', areaId: 'area-b', location: 'Regular', shiftType: 'Regular', startTime: '09:00', endTime: '15:00' });
+    expect(findShiftConflict([libreAreaA], workAreaB)).toBeNull();
+    expect(findShiftConflict([vacAreaA], workAreaB)).not.toBeNull();
+  });
 });

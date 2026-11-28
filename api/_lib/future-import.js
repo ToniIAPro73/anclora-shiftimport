@@ -218,19 +218,29 @@ async function prepareImport(sql, ctx, input, { requireDecision = true } = {}) {
     if (scope.type === 'SELF' && employeeId !== scope.employeeId) {
       throw requestError(403, 'Future assignments are outside your employee scope', 'SCOPE_FORBIDDEN');
     }
-    if (scope.type === 'AREAS' && !scope.areaIds.includes(rows[0].area_id)) {
+    const periodRows = await sql`
+      SELECT area_id FROM employee_area_periods
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND valid_from <= ${getOperationalDate()}::date
+        AND (valid_to IS NULL OR valid_to >= ${getOperationalDate()}::date)
+    `;
+    const empAreaIds = periodRows.length > 0
+      ? [...new Set(periodRows.map((r) => r.area_id))]
+      : (rows[0].area_id ? [rows[0].area_id] : []);
+    if (scope.type === 'AREAS' && !empAreaIds.some((id) => scope.areaIds.includes(id))) {
       throw requestError(403, 'Future assignments are outside your assigned areas', 'SCOPE_FORBIDDEN');
     }
     if (scope.type === 'EMPLOYEES' && !scope.employeeIds.includes(employeeId)) {
       throw requestError(403, 'Future assignments are outside your employee scope', 'SCOPE_FORBIDDEN');
     }
-    if (scope.type === 'AREA' && rows[0].area_id !== scope.areaId) {
+    if (scope.type === 'AREA' && !empAreaIds.includes(scope.areaId)) {
       throw requestError(403, 'Future assignments are outside your assigned area', 'SCOPE_FORBIDDEN');
     }
-    if (requestedAreaId && rows[0].area_id !== requestedAreaId) {
+    if (requestedAreaId && !empAreaIds.includes(requestedAreaId)) {
       throw requestError(403, 'The import contains an employee outside its selected area', 'SCOPE_FORBIDDEN');
     }
-    employees.set(employeeId, rows[0]);
+    employees.set(employeeId, { ...rows[0], area_ids: empAreaIds });
   }
 
   // Auto-publication needs the effective PUBLISH capability over EVERY employee of the file (real scope, never role alone).

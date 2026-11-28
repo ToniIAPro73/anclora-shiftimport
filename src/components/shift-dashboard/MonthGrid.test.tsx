@@ -612,4 +612,13 @@ describe('approved and pending vacations (F3-M06)', () => {
     grid({ shifts: [vacation('2026-08-10'), proposal], employeeId: 'e1', provenanceEnabled: true });
     expect(screen.getByTestId('day-history-btn-2026-08-10')).toHaveAttribute('aria-label', 'Conflicto con Vacaciones aprobadas — abrir el día');
   });
+
+  it('disables day creation buttons when createDisabled is true (e.g. area without selected employee)', () => {
+    grid({ createDisabled: true });
+    const addButtons = document.querySelectorAll('.month-day-add-button');
+    expect(addButtons.length).toBeGreaterThan(0);
+    for (const button of addButtons) {
+      expect(button).toBeDisabled();
+    }
+  });
 });

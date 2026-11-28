@@ -33,6 +33,11 @@ export function findDomainShiftConflict(
   for (const existing of comparable) {
     const existingType = getShiftType(existing);
     const existingSemantics = getShiftTypeSemantics(existingType);
+    const differentAreas = Boolean(normalizedIncoming.areaId && existing.areaId && normalizedIncoming.areaId !== existing.areaId);
+    const isAreaRest = (type: string) => ['libre', 'día libre', 'dia libre', 'day off', 'off'].includes(type.trim().toLowerCase());
+    if (differentAreas && (isAreaRest(incomingType) || isAreaRest(existingType))) {
+      continue;
+    }
 
     if (incomingSemantics.exclusive || existingSemantics.exclusive) {
       return {

@@ -263,9 +263,19 @@ async function assertEmployeeForSchedule(sql, ctx, schedule, employeeId) {
   `;
   if (rows.length === 0) throw new HttpError(404, 'Employee not found');
   if (rows[0].status !== 'active') throw new HttpError(409, 'Employee is not active');
-  if (schedule.area_id && rows[0].area_id !== schedule.area_id) throw scheduleScopeError();
+  const periodRows = await sql`
+    SELECT area_id FROM employee_area_periods
+    WHERE organization_id = ${ctx.organizationId}
+      AND employee_profile_id = ${employeeId}
+      AND valid_from <= ${schedule.period_end}::date
+      AND (valid_to IS NULL OR valid_to >= ${schedule.period_start}::date)
+  `;
+  const areaIds = periodRows.length > 0
+    ? [...new Set(periodRows.map((r) => r.area_id))]
+    : (rows[0].area_id ? [rows[0].area_id] : []);
+  if (schedule.area_id && !areaIds.includes(schedule.area_id)) throw scheduleScopeError();
   // F4-REM-01: the schedule's area is NOT a substitute for the actor's scope over this employee.
-  if (!employeeRowInScope(await resolveEffectiveAccessScope(sql, ctx), rows[0])) throw employeeScopeError();
+  if (!employeeRowInScope(await resolveEffectiveAccessScope(sql, ctx), { ...rows[0], area_ids: areaIds })) throw employeeScopeError();
 }
 
 /**

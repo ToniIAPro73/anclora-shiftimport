@@ -922,10 +922,12 @@ describe('EquipoModal — initialEmployeeId & Import Recovery', () => {
     fireEvent.change(screen.getByLabelText(/identificador externo/i), {
       target: { value: 'EMP-002-FIXED' },
     });
-    // Update area
-    fireEvent.change(screen.getByLabelText(/área asignada/i), {
-      target: { value: 'area-ops' },
-    });
+    // Update areas (multi-area: ensure both Operaciones and Seguridad are checked, Operaciones as primary)
+    const opsCheckbox = screen.getByTestId('edit-employee-area-checkbox-area-ops') as HTMLInputElement;
+    const secCheckbox = screen.getByTestId('edit-employee-area-checkbox-area-sec') as HTMLInputElement;
+    if (!opsCheckbox.checked) fireEvent.click(opsCheckbox);
+    if (!secCheckbox.checked) fireEvent.click(secCheckbox);
+    fireEvent.click(screen.getByTestId('edit-employee-primary-area-area-ops'));
     // Update status
     fireEvent.change(screen.getByLabelText(/estado operativo/i), {
       target: { value: 'active' },
@@ -939,7 +941,8 @@ describe('EquipoModal — initialEmployeeId & Import Recovery', () => {
         id: 'emp-dave',
         name: 'Dave Worker Completo',
         externalEmployeeId: 'EMP-002-FIXED',
-        areaId: 'area-ops',
+        areaIds: expect.arrayContaining(['area-ops', 'area-sec']),
+        primaryAreaId: 'area-ops',
         status: 'active',
       });
     });

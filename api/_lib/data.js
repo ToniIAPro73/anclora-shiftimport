@@ -189,7 +189,10 @@ export function importContextFingerprint({ sourceFormat, periodYear, periodMonth
   ].join('\u001f'));
 }
 
-function mapEmployeeRow(row) {
+function mapEmployeeRow(row, areaIds = null) {
+  const resolvedAreaIds = Array.isArray(areaIds)
+    ? areaIds
+    : (Array.isArray(row.area_ids) ? row.area_ids : (row.area_id ? [row.area_id] : []));
   return {
     id: row.id,
     organizationId: row.organization_id,
@@ -197,6 +200,7 @@ function mapEmployeeRow(row) {
     name: row.name,
     userId: row.user_id,
     areaId: row.area_id ?? null,
+    areaIds: resolvedAreaIds,
     status: row.status,
     deactivatedAt: row.deactivated_at,
   };
@@ -328,22 +332,89 @@ export async function assertEmployeeInOrg(sql, ctx, employeeId) {
   return rows[0];
 }
 
+async function loadActiveEmployeeAreaIdsMap(sql, organizationId, employeeIds = null, asOfDate = getOperationalDate()) {
+  const rows = employeeIds && employeeIds.length > 0
+    ? await sql`
+        SELECT employee_profile_id, area_id, is_primary
+        FROM employee_area_periods
+        WHERE organization_id = ${organizationId}
+          AND employee_profile_id = ANY(${employeeIds}::uuid[])
+          AND valid_from <= ${asOfDate}::date
+          AND (valid_to IS NULL OR valid_to >= ${asOfDate}::date)
+        ORDER BY is_primary DESC, valid_from ASC, area_id ASC
+      `
+    : await sql`
+        SELECT employee_profile_id, area_id, is_primary
+        FROM employee_area_periods
+        WHERE organization_id = ${organizationId}
+          AND valid_from <= ${asOfDate}::date
+          AND (valid_to IS NULL OR valid_to >= ${asOfDate}::date)
+        ORDER BY is_primary DESC, valid_from ASC, area_id ASC
+      `;
+  const byEmployee = new Map();
+  for (const row of rows) {
+    const list = byEmployee.get(row.employee_profile_id) ?? [];
+    if (!list.includes(row.area_id)) {
+      list.push(row.area_id);
+    }
+    byEmployee.set(row.employee_profile_id, list);
+  }
+  return byEmployee;
+}
+
+export async function assertEmployeeInAreaOnDate(sql, ctx, employeeId, areaId, date) {
+  if (!areaId) return;
+  const targetDate = normalizeShiftDate(date) || getOperationalDate();
+  const periodRows = await sql`
+    SELECT area_id
+    FROM employee_area_periods
+    WHERE organization_id = ${ctx.organizationId}
+      AND employee_profile_id = ${employeeId}
+      AND valid_from <= ${targetDate}::date
+      AND (valid_to IS NULL OR valid_to >= ${targetDate}::date)
+  `;
+  if (periodRows.length > 0) {
+    if (!periodRows.some((r) => r.area_id === areaId)) {
+      const error = new HttpError(422, 'Employee does not belong to the selected area on this date');
+      error.code = 'EMPLOYEE_AREA_MISMATCH';
+      throw error;
+    }
+    return;
+  }
+  // Compatibility fallback when an employee has no temporal area periods yet.
+  const anyPeriodRows = await sql`
+    SELECT 1 FROM employee_area_periods
+    WHERE organization_id = ${ctx.organizationId}
+      AND employee_profile_id = ${employeeId}
+    LIMIT 1
+  `;
+  if (anyPeriodRows.length > 0) {
+    const error = new HttpError(422, 'Employee does not belong to the selected area on this date');
+    error.code = 'EMPLOYEE_AREA_MISMATCH';
+    throw error;
+  }
+  const empRows = await sql`
+    SELECT area_id FROM employees
+    WHERE id = ${employeeId} AND organization_id = ${ctx.organizationId}
+  `;
+  if ((empRows[0]?.area_id ?? null) !== areaId) {
+    const error = new HttpError(422, 'Employee does not belong to the selected area on this date');
+    error.code = 'EMPLOYEE_AREA_MISMATCH';
+    throw error;
+  }
+}
+
 export async function assertEmployeeInScope(sql, ctx, employeeId) {
   const employee = await assertEmployeeInOrg(sql, ctx, employeeId);
   const scope = await resolveEffectiveAccessScope(sql, ctx);
-  if (scope.type === 'AREA') {
-    const areaRows = await sql`
-      SELECT area_id FROM employees
-      WHERE id = ${employeeId} AND organization_id = ${ctx.organizationId}
-    `;
-    assertScopedResource(scope, { employeeId, areaId: areaRows[0]?.area_id ?? null });
-  } else if (scope.type === 'AREAS' || scope.type === 'EMPLOYEES') {
-    // F4-REM-01: a PLANNER scoped to AREAS / EMPLOYEES reaches only those employees (this check used to ignore both scopes).
+  if (scope.type === 'AREA' || scope.type === 'AREAS' || scope.type === 'EMPLOYEES') {
     const rows = await sql`
       SELECT id, area_id FROM employees
       WHERE id = ${employeeId} AND organization_id = ${ctx.organizationId}
     `;
-    if (!employeeRowInScope(scope, rows[0])) throw scopeForbidden('Employee is outside your assigned scope');
+    const areaMap = await loadActiveEmployeeAreaIdsMap(sql, ctx.organizationId, [employeeId]);
+    const row = rows[0] ? { ...rows[0], area_ids: areaMap.get(employeeId) ?? (rows[0].area_id ? [rows[0].area_id] : []) } : null;
+    if (!employeeRowInScope(scope, row)) throw scopeForbidden('Employee is outside your assigned scope');
   } else {
     assertScopedResource(scope, { employeeId });
   }
@@ -396,39 +467,30 @@ export async function listEmployees(sql, ctx, { areaId = null } = {}) {
       WHERE organization_id = ${ctx.organizationId} AND id = ${scope.employeeId}
       ORDER BY name ASC
     `;
-    return rows.map(mapEmployeeRow);
+    const areaMap = await loadActiveEmployeeAreaIdsMap(sql, ctx.organizationId, rows.map((r) => r.id));
+    return rows.map((row) => mapEmployeeRow(row, areaMap.get(row.id) ?? (row.area_id ? [row.area_id] : [])));
   }
-  if (scope.type === 'AREA') {
-    if (areaId && areaId !== scope.areaId) {
-      throw scopeForbidden('Requested area is outside your assigned area');
-    }
-    const rows = await sql`
-      SELECT * FROM employees
-      WHERE organization_id = ${ctx.organizationId}
-        AND area_id = ${scope.areaId}
-      ORDER BY name ASC
-    `;
-    return rows.map(mapEmployeeRow);
+  if (scope.type === 'AREA' && areaId && areaId !== scope.areaId) {
+    throw scopeForbidden('Requested area is outside your assigned area');
   }
   if (scope.type === 'AREAS' && areaId && !(scope.areaIds || []).includes(areaId)) {
     throw scopeForbidden('Requested area is outside your assigned areas');
   }
-  // Optional area filter (ADMIN dashboard area context). A foreign area id
-  // simply matches nothing — no cross-tenant leak through list filters.
-  const rows = areaId
-    ? await sql`
-        SELECT * FROM employees
-        WHERE organization_id = ${ctx.organizationId}
-          AND area_id = ${areaId}
-        ORDER BY name ASC
-      `
-    : await sql`
-        SELECT * FROM employees
-        WHERE organization_id = ${ctx.organizationId}
-        ORDER BY name ASC
-      `;
-  // AREAS / EMPLOYEES planners only ever receive the roster inside their scope (ORGANIZATION keeps everything).
-  return rows.filter((row) => employeeRowInScope(scope, row)).map(mapEmployeeRow);
+  const rows = await sql`
+    SELECT * FROM employees
+    WHERE organization_id = ${ctx.organizationId}
+    ORDER BY name ASC
+  `;
+  const areaMap = await loadActiveEmployeeAreaIdsMap(sql, ctx.organizationId, rows.map((r) => r.id));
+  const enriched = rows.map((row) => ({
+    ...row,
+    area_ids: areaMap.get(row.id) ?? (row.area_id ? [row.area_id] : []),
+  }));
+  const effectiveAreaFilter = scope.type === 'AREA' ? scope.areaId : areaId;
+  const filteredByArea = effectiveAreaFilter
+    ? enriched.filter((row) => row.area_ids.includes(effectiveAreaFilter))
+    : enriched;
+  return filteredByArea.filter((row) => employeeRowInScope(scope, row)).map((row) => mapEmployeeRow(row, row.area_ids));
 }
 
 /** A matched employee is only truly import-ready when ACTIVE. inactive and
@@ -826,12 +888,25 @@ export async function updateEmployee(sql, ctx, input) {
     ? current.status
     : (input.status === 'inactive' ? 'inactive' : 'active');
 
-  // Area move (ADMIN): explicit areaId (null = back to organization-direct),
-  // or areaName resolved within the org. Only employees.area_id changes —
-  // historical shifts.area_id / imports.area_id are snapshots, never
-  // recalculated retroactively.
+  // Area move / multi-area update (ADMIN):
+  // - If `areaIds` array is provided, synchronize active employee_area_periods
+  //   with optional `primaryAreaId`, keeping historical shifts/imports intact.
+  // - Otherwise legacy single `areaId` / `areaName` transition.
+  const hasAreaIds = Array.isArray(input?.areaIds);
+  let requestedAreaIds = null;
+  let requestedPrimaryAreaId = null;
   let areaId = current.areaId;
-  if (input?.areaId !== undefined) {
+  if (hasAreaIds) {
+    requestedAreaIds = [...new Set(input.areaIds.map((value) => String(value ?? '').trim()).filter(Boolean))];
+    for (const target of requestedAreaIds) {
+      await assertAreaInOrg(sql, ctx, target);
+    }
+    const rawPrimary = input?.primaryAreaId ? String(input.primaryAreaId).trim() : null;
+    requestedPrimaryAreaId = rawPrimary && requestedAreaIds.includes(rawPrimary)
+      ? rawPrimary
+      : (current.areaId && requestedAreaIds.includes(current.areaId) ? current.areaId : (requestedAreaIds[0] ?? null));
+    areaId = requestedPrimaryAreaId;
+  } else if (input?.areaId !== undefined) {
     areaId = input.areaId === null ? null : String(input.areaId).trim() || null;
     if (areaId) {
       await assertAreaInOrg(sql, ctx, areaId);
@@ -922,12 +997,27 @@ export async function updateEmployee(sql, ctx, input) {
     WHERE id = ${id} AND organization_id = ${ctx.organizationId}
     RETURNING *
   `;
-  const rows = current.areaId !== areaId
-    ? await sql.transaction((txn) => [
-      ...employeeAreaTransitionQueries(txn, ctx, [id], areaId, getOperationalDate()),
+  let rows;
+  if (hasAreaIds) {
+    const today = getOperationalDate();
+    const activeMap = await loadActiveEmployeeAreaIdsMap(sql, ctx.organizationId, [id], today);
+    const currentAreaIds = activeMap.get(id) ?? (current.areaId ? [current.areaId] : []);
+    const toRemove = currentAreaIds.filter((existingId) => !requestedAreaIds.includes(existingId));
+    const toAdd = requestedAreaIds.filter((targetId) => !currentAreaIds.includes(targetId));
+    rows = await sql.transaction((txn) => [
+      ...toRemove.flatMap((removeId) => removeEmployeeAreaQueries(txn, ctx, id, removeId, today)),
+      ...toAdd.flatMap((addId) => addEmployeeAreaQueries(txn, ctx, id, addId, today, { isPrimary: addId === requestedPrimaryAreaId })),
+      ...(requestedPrimaryAreaId ? setPrimaryEmployeeAreaQueries(txn, ctx, id, requestedPrimaryAreaId, today) : []),
       update(txn),
-    ]).then((results) => results.at(-1))
-    : await update(sql);
+    ]).then((results) => results.at(-1));
+  } else {
+    rows = current.areaId !== areaId
+      ? await sql.transaction((txn) => [
+        ...employeeAreaTransitionQueries(txn, ctx, [id], areaId, getOperationalDate()),
+        update(txn),
+      ]).then((results) => results.at(-1))
+      : await update(sql);
+  }
   if (current.userId !== userId) {
     await recordAuditEvent(sql, ctx, {
       eventType: userId ? 'EMPLOYEE_USER_LINKED' : 'EMPLOYEE_USER_UNLINKED',
@@ -936,15 +1026,17 @@ export async function updateEmployee(sql, ctx, input) {
       metadata: { userId },
     });
   }
-  if (current.areaId !== areaId) {
+  if (hasAreaIds || current.areaId !== areaId) {
     await recordAuditEvent(sql, ctx, {
       eventType: 'EMPLOYEE_AREA_CHANGED',
       targetType: 'EMPLOYEE',
       targetId: id,
-      metadata: { fromAreaId: current.areaId, toAreaId: areaId },
+      metadata: hasAreaIds
+        ? { areaIds: requestedAreaIds, primaryAreaId: requestedPrimaryAreaId }
+        : { fromAreaId: current.areaId, toAreaId: areaId },
     });
   }
-  return mapEmployeeRow(rows[0]);
+  return mapEmployeeRow(rows[0], hasAreaIds ? requestedAreaIds : undefined);
 }
 
 /**
@@ -2244,7 +2336,7 @@ export async function listShifts(sql, ctx, requestedEmployeeId, { areaId = null 
   const effectiveAreaId = scope.type === 'AREA' ? scope.areaId : areaId;
   if (employeeId) {
     await assertEmployeeInScope(sql, ctx, employeeId);
-    const rows = effectiveAreaId && scope.type !== 'SELF'
+    const rows = effectiveAreaId
       ? await sql`
           SELECT id, organization_id, employee_id, import_id, area_id,
                  TO_CHAR(date, 'YYYY-MM-DD') AS date,
@@ -2969,26 +3061,44 @@ export async function upsertShifts(sql, ctx, rawShifts, { importId = null } = {}
       throw error;
     }
 
-    // Area snapshot rule (single rule, tested): explicit shift.areaId (org-
-    // validated) wins; else the import's area when the import is area-scoped;
-    // else the employee's CURRENT area at write time; else NULL (org-scoped).
-    // Historical rows are never recalculated when an employee moves areas.
+    // Area snapshot rule: when editing an existing shift, preserve its original
+    // area_id; otherwise explicit shift.areaId (org-validated) wins; else the
+    // import's area; else the employee's primary area; else NULL (org-scoped).
+    // When shiftAreaId is non-null, verify the employee belongs to that area
+    // on shift.date.
     let shiftAreaId = shift.areaId;
-    if (shiftAreaId) {
-      await assertAreaInOrg(sql, ctx, shiftAreaId);
-    } else if (shift.importId) {
-      const importRows = await sql`
-        SELECT area_id FROM imports
-        WHERE id = ${shift.importId} AND organization_id = ${ctx.organizationId}
+    let isExistingShiftEdit = false;
+    if (shift.id && UUID_RE.test(shift.id)) {
+      const existingShiftRows = await sql`
+        SELECT area_id FROM shifts
+        WHERE id = ${shift.id} AND organization_id = ${ctx.organizationId} AND employee_id = ${employeeId}
+        LIMIT 1
       `;
-      shiftAreaId = importRows[0]?.area_id ?? null;
+      if (existingShiftRows.length > 0) {
+        isExistingShiftEdit = true;
+        shiftAreaId = existingShiftRows[0].area_id ?? null;
+      }
     }
-    if (!shiftAreaId) {
-      const employeeRows = await sql`
-        SELECT area_id FROM employees
-        WHERE id = ${employeeId} AND organization_id = ${ctx.organizationId}
-      `;
-      shiftAreaId = employeeRows[0]?.area_id ?? null;
+    if (!isExistingShiftEdit) {
+      if (shiftAreaId) {
+        await assertAreaInOrg(sql, ctx, shiftAreaId);
+      } else if (shift.importId) {
+        const importRows = await sql`
+          SELECT area_id FROM imports
+          WHERE id = ${shift.importId} AND organization_id = ${ctx.organizationId}
+        `;
+        shiftAreaId = importRows[0]?.area_id ?? null;
+      }
+      if (!shiftAreaId) {
+        const employeeRows = await sql`
+          SELECT area_id FROM employees
+          WHERE id = ${employeeId} AND organization_id = ${ctx.organizationId}
+        `;
+        shiftAreaId = employeeRows[0]?.area_id ?? null;
+      }
+      if (shiftAreaId) {
+        await assertEmployeeInAreaOnDate(sql, ctx, employeeId, shiftAreaId, shift.date);
+      }
     }
     if (scope.type === 'AREA') {
       assertScopedResource(scope, { areaId: shiftAreaId });
@@ -3037,7 +3147,7 @@ export async function upsertShifts(sql, ctx, rawShifts, { importId = null } = {}
   for (const items of grouped.values()) {
     const first = items[0];
     const existingRows = await sql`
-      SELECT id, date, start_time, end_time, location, origin, shift_type,
+      SELECT id, area_id, date, start_time, end_time, location, origin, shift_type,
              counts_as_work, semantic_fingerprint
       FROM shifts
       WHERE organization_id = ${ctx.organizationId}
@@ -3048,6 +3158,7 @@ export async function upsertShifts(sql, ctx, rawShifts, { importId = null } = {}
     for (const item of items) {
       const candidate = {
         id: item.id,
+        areaId: item.shiftAreaId,
         date: item.shift.date,
         startTime: item.shift.startTime,
         endTime: item.shift.endTime,
@@ -3086,6 +3197,7 @@ export async function upsertShifts(sql, ctx, rawShifts, { importId = null } = {}
       for (let otherIndex = index + 1; otherIndex < items.length; otherIndex += 1) {
         const conflict = findAssignmentConflict([{
           id: items[index].id,
+          area_id: items[index].shiftAreaId,
           date: items[index].shift.date,
           start_time: items[index].shift.startTime,
           end_time: items[index].shift.endTime,
@@ -3093,6 +3205,7 @@ export async function upsertShifts(sql, ctx, rawShifts, { importId = null } = {}
           counts_as_work: items[index].shift.countsAsWork,
         }], {
           id: items[otherIndex].id,
+          areaId: items[otherIndex].shiftAreaId,
           date: items[otherIndex].shift.date,
           startTime: items[otherIndex].shift.startTime,
           endTime: items[otherIndex].shift.endTime,
@@ -3313,6 +3426,32 @@ export async function listOperationalAssignments(sql, ctx, { assignmentType = nu
   if (!ctx?.organizationId) {
     throw new HttpError(400, 'Organization selection required');
   }
+  const today = getOperationalDate();
+  let empAreaRows = [];
+  if (!assignmentType || assignmentType === 'EMPLOYEE_AREA') {
+    const periodRows = await sql`
+      SELECT id, organization_id, employee_profile_id, area_id, is_primary,
+             valid_from, valid_to, created_at, updated_at
+      FROM employee_area_periods
+      WHERE organization_id = ${ctx.organizationId}
+        AND valid_from <= ${today}::date
+        AND (valid_to IS NULL OR valid_to >= ${today}::date)
+      ORDER BY is_primary DESC, valid_from ASC, created_at DESC
+    `;
+    empAreaRows = periodRows.map((r) => ({
+      id: r.id,
+      organizationId: r.organization_id,
+      assignmentType: 'EMPLOYEE_AREA',
+      subjectId: r.employee_profile_id,
+      targetId: r.area_id,
+      isPrimary: r.is_primary === true,
+      validFrom: r.valid_from,
+      validTo: r.valid_to,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
   const rows = await sql`
     SELECT id, organization_id, assignment_type, subject_id, target_id,
            valid_from, valid_to, created_at, updated_at
@@ -3321,27 +3460,31 @@ export async function listOperationalAssignments(sql, ctx, { assignmentType = nu
       AND valid_to IS NULL
     ORDER BY created_at DESC
   `;
-  let filtered = rows;
+  const legacyRows = rows
+    .filter((r) => !(r.assignment_type === 'EMPLOYEE_AREA' && empAreaRows.length > 0))
+    .map((r) => ({
+      id: r.id,
+      organizationId: r.organization_id,
+      assignmentType: r.assignment_type,
+      subjectId: r.subject_id,
+      targetId: r.target_id,
+      isPrimary: r.assignment_type === 'EMPLOYEE_AREA',
+      validFrom: r.valid_from,
+      validTo: r.valid_to,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  let filtered = [...empAreaRows, ...legacyRows];
   if (assignmentType) {
-    filtered = filtered.filter((r) => r.assignment_type === assignmentType);
+    filtered = filtered.filter((r) => r.assignmentType === assignmentType);
   }
   if (subjectId) {
-    filtered = filtered.filter((r) => r.subject_id === subjectId);
+    filtered = filtered.filter((r) => r.subjectId === subjectId);
   }
   if (targetId) {
-    filtered = filtered.filter((r) => r.target_id === targetId);
+    filtered = filtered.filter((r) => r.targetId === targetId);
   }
-  return filtered.map((r) => ({
-    id: r.id,
-    organizationId: r.organization_id,
-    assignmentType: r.assignment_type,
-    subjectId: r.subject_id,
-    targetId: r.target_id,
-    validFrom: r.valid_from,
-    validTo: r.valid_to,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  }));
+  return filtered;
 }
 
 export async function createOrUpdateOperationalAssignment(sql, ctx, input) {
@@ -3350,6 +3493,7 @@ export async function createOrUpdateOperationalAssignment(sql, ctx, input) {
   const subjectId = String(input?.subjectId ?? input?.employeeId ?? input?.userId ?? '').trim();
   const targetId = String(input?.targetId ?? input?.areaId ?? '').trim();
   const effectiveDate = normalizeAssignmentDate(input?.effectiveDate ?? getOperationalDate());
+  const mode = String(input?.mode ?? '').trim() || (input?.isPrimary === true ? 'set_primary' : 'replace');
 
   if (!['EMPLOYEE_AREA', 'PLANNER_AREA', 'PLANNER_EMPLOYEE'].includes(assignmentType)) {
     throw new HttpError(400, 'Invalid assignmentType');
@@ -3361,8 +3505,24 @@ export async function createOrUpdateOperationalAssignment(sql, ctx, input) {
   if (assignmentType === 'EMPLOYEE_AREA') {
     await assertEmployeeInOrg(sql, ctx, subjectId);
     await assertAreaInOrg(sql, ctx, targetId);
+    const queries = mode === 'add'
+      ? (txn) => addEmployeeAreaQueries(txn, ctx, subjectId, targetId, effectiveDate, { isPrimary: input?.isPrimary === true })
+      : mode === 'set_primary'
+        ? (txn) => setPrimaryEmployeeAreaQueries(txn, ctx, subjectId, targetId, effectiveDate)
+        : (txn) => employeeAreaTransitionQueries(txn, ctx, [subjectId], targetId, effectiveDate);
     const rows = await sql.transaction((txn) => [
-      ...employeeAreaTransitionQueries(txn, ctx, [subjectId], targetId, effectiveDate),
+      ...queries(txn),
+      txn`
+        SELECT id, organization_id, 'EMPLOYEE_AREA'::text AS assignment_type,
+               employee_profile_id AS subject_id, area_id AS target_id,
+               is_primary, valid_from, valid_to, created_at
+        FROM employee_area_periods
+        WHERE organization_id = ${ctx.organizationId}
+          AND employee_profile_id = ${subjectId} AND area_id = ${targetId}
+          AND valid_from <= ${effectiveDate}::date
+          AND (valid_to IS NULL OR valid_to >= ${effectiveDate}::date)
+        ORDER BY valid_from DESC, created_at DESC LIMIT 1
+      `,
       txn`
         SELECT id, organization_id, assignment_type, subject_id, target_id, valid_from, valid_to, created_at
         FROM operational_assignments
@@ -3372,13 +3532,13 @@ export async function createOrUpdateOperationalAssignment(sql, ctx, input) {
           AND (valid_to IS NULL OR valid_to >= ${effectiveDate}::date)
         ORDER BY valid_from DESC, created_at DESC LIMIT 1
       `,
-    ]).then((results) => results.at(-1));
+    ]).then((results) => (results.at(-2)?.length ? results.at(-2) : results.at(-1)));
 
     await recordAuditEvent(sql, ctx, {
       eventType: 'EMPLOYEE_AREA_CHANGED',
       targetType: 'EMPLOYEE',
       targetId: subjectId,
-      metadata: { toAreaId: targetId, effectiveDate },
+      metadata: { toAreaId: targetId, effectiveDate, mode },
     });
 
     return rows[0];
@@ -3441,8 +3601,34 @@ export async function removeOperationalAssignment(sql, ctx, input) {
   const assignmentType = String(input?.assignmentType ?? '').trim();
   const effectiveDate = normalizeAssignmentDate(input?.effectiveDate ?? getOperationalDate());
 
+  if (assignmentType === 'EMPLOYEE_AREA' && subjectId && targetId) {
+    await sql.transaction((txn) => removeEmployeeAreaQueries(txn, ctx, subjectId, targetId, effectiveDate));
+    await recordAuditEvent(sql, ctx, {
+      eventType: 'EMPLOYEE_AREA_CHANGED',
+      targetType: 'EMPLOYEE',
+      targetId: subjectId,
+      metadata: { removedAreaId: targetId, effectiveDate },
+    });
+    return { removed: true, count: 1 };
+  }
+
   let rows = [];
   if (assignmentId) {
+    const periodRows = await sql`
+      SELECT id, employee_profile_id AS subject_id, area_id AS target_id
+      FROM employee_area_periods
+      WHERE id = ${assignmentId} AND organization_id = ${ctx.organizationId} AND valid_to IS NULL
+    `;
+    if (periodRows.length > 0) {
+      await sql.transaction((txn) => removeEmployeeAreaQueries(txn, ctx, periodRows[0].subject_id, periodRows[0].target_id, effectiveDate));
+      await recordAuditEvent(sql, ctx, {
+        eventType: 'EMPLOYEE_AREA_CHANGED',
+        targetType: 'EMPLOYEE',
+        targetId: periodRows[0].subject_id,
+        metadata: { removedAreaId: periodRows[0].target_id, effectiveDate },
+      });
+      return { removed: true, count: periodRows.length };
+    }
     rows = await sql`
       SELECT id, assignment_type, subject_id, target_id FROM operational_assignments
       WHERE id = ${assignmentId} AND organization_id = ${ctx.organizationId} AND valid_to IS NULL
@@ -3459,14 +3645,12 @@ export async function removeOperationalAssignment(sql, ctx, input) {
 
   if (rows[0]?.assignment_type === 'EMPLOYEE_AREA') {
     const employeeId = rows[0].subject_id;
-    await sql.transaction((txn) => [
-      ...employeeAreaTransitionQueries(txn, ctx, [employeeId], null, effectiveDate),
-    ]);
+    await sql.transaction((txn) => removeEmployeeAreaQueries(txn, ctx, employeeId, rows[0].target_id, effectiveDate));
     await recordAuditEvent(sql, ctx, {
       eventType: 'EMPLOYEE_AREA_CHANGED',
       targetType: 'EMPLOYEE',
       targetId: employeeId,
-      metadata: { toAreaId: null, effectiveDate },
+      metadata: { removedAreaId: rows[0].target_id, effectiveDate },
     });
     return { removed: true, count: rows.length };
   }
@@ -3524,6 +3708,321 @@ export async function bulkMoveEmployeesArea(sql, ctx, input) {
   };
 }
 
+function ensureEmployeeProfileQueries(txn, ctx, employeeIds) {
+  const ids = [...new Set(employeeIds)].filter(Boolean);
+  if (ids.length === 0) return [];
+  return [
+    txn`
+      INSERT INTO organization_people (id, organization_id, user_id, status)
+      SELECT e.id, e.organization_id, e.user_id,
+        CASE WHEN e.user_id IS NULL THEN 'PENDING_INVITATION' ELSE 'ACTIVE' END
+      FROM employees e
+      WHERE e.organization_id = ${ctx.organizationId}
+        AND e.id = ANY(${ids}::uuid[])
+        AND NOT EXISTS (
+          SELECT 1 FROM employee_profiles ep
+          WHERE ep.id = e.id AND ep.organization_id = e.organization_id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM organization_people op
+          WHERE op.organization_id = e.organization_id
+            AND (op.id = e.id OR (e.user_id IS NOT NULL AND op.user_id = e.user_id))
+        )
+      ON CONFLICT DO NOTHING
+    `,
+    txn`
+      INSERT INTO employee_profiles (
+        id, organization_id, organization_person_id, external_employee_id,
+        employee_name, employment_status
+      )
+      SELECT e.id, e.organization_id,
+        COALESCE(
+          (SELECT op.id FROM organization_people op WHERE op.organization_id = e.organization_id AND e.user_id IS NOT NULL AND op.user_id = e.user_id LIMIT 1),
+          e.id
+        ),
+        e.external_employee_id, e.name,
+        CASE
+          WHEN e.status = 'inactive' THEN 'INACTIVE'
+          WHEN e.status = 'pending_access' THEN 'PENDING_ACCESS'
+          ELSE 'ACTIVE'
+        END
+      FROM employees e
+      WHERE e.organization_id = ${ctx.organizationId}
+        AND e.id = ANY(${ids}::uuid[])
+        AND NOT EXISTS (
+          SELECT 1 FROM employee_profiles ep
+          WHERE ep.id = e.id AND ep.organization_id = e.organization_id
+        )
+      ON CONFLICT DO NOTHING
+    `,
+  ];
+}
+
+function syncPrimaryAreaProjectionQueries(txn, ctx, employeeIds, effectiveDate) {
+  const ids = [...new Set(employeeIds)].filter(Boolean);
+  const from = normalizeAssignmentDate(effectiveDate);
+  const previousDay = getDayBefore(from);
+  const today = getOperationalDate();
+  return [
+    // Keep operational_assignments (single active EMPLOYEE_AREA row) aligned with primary area
+    txn`
+      UPDATE operational_assignments
+      SET valid_to = ${previousDay}::date, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND assignment_type = 'EMPLOYEE_AREA'
+        AND subject_id = ANY(${ids}::uuid[])
+        AND valid_from < ${from}::date
+        AND (valid_to IS NULL OR valid_to >= ${from}::date)
+        AND target_id IS DISTINCT FROM (
+          SELECT eap.area_id FROM employee_area_periods eap
+          WHERE eap.organization_id = operational_assignments.organization_id
+            AND eap.employee_profile_id = operational_assignments.subject_id
+            AND eap.is_primary = true
+            AND eap.valid_from <= ${from}::date
+            AND (eap.valid_to IS NULL OR eap.valid_to >= ${from}::date)
+          ORDER BY eap.valid_from DESC LIMIT 1
+        )
+    `,
+    txn`
+      DELETE FROM operational_assignments oa
+      WHERE oa.organization_id = ${ctx.organizationId}
+        AND oa.assignment_type = 'EMPLOYEE_AREA'
+        AND oa.subject_id = ANY(${ids}::uuid[])
+        AND oa.valid_from = ${from}::date
+        AND oa.target_id IS DISTINCT FROM (
+          SELECT eap.area_id FROM employee_area_periods eap
+          WHERE eap.organization_id = oa.organization_id
+            AND eap.employee_profile_id = oa.subject_id
+            AND eap.is_primary = true
+            AND eap.valid_from <= ${from}::date
+            AND (eap.valid_to IS NULL OR eap.valid_to >= ${from}::date)
+          ORDER BY eap.valid_from DESC LIMIT 1
+        )
+    `,
+    txn`
+      INSERT INTO operational_assignments
+        (organization_id, assignment_type, subject_id, target_id, valid_from, valid_to)
+      SELECT eap.organization_id, 'EMPLOYEE_AREA', eap.employee_profile_id, eap.area_id, ${from}::date, eap.valid_to
+      FROM employee_area_periods eap
+      WHERE eap.organization_id = ${ctx.organizationId}
+        AND eap.employee_profile_id = ANY(${ids}::uuid[])
+        AND eap.is_primary = true
+        AND eap.valid_from <= ${from}::date
+        AND (eap.valid_to IS NULL OR eap.valid_to >= ${from}::date)
+        AND NOT EXISTS (
+          SELECT 1 FROM operational_assignments oa
+          WHERE oa.organization_id = eap.organization_id
+            AND oa.assignment_type = 'EMPLOYEE_AREA'
+            AND oa.subject_id = eap.employee_profile_id
+            AND oa.target_id = eap.area_id
+            AND oa.valid_from <= ${from}::date
+            AND (oa.valid_to IS NULL OR oa.valid_to >= ${from}::date)
+        )
+    `,
+    txn`
+      UPDATE employees e
+      SET area_id = (
+        SELECT eap.area_id FROM employee_area_periods eap
+        WHERE eap.organization_id = e.organization_id AND eap.employee_profile_id = e.id
+          AND eap.valid_from <= ${today}::date
+          AND (eap.valid_to IS NULL OR eap.valid_to >= ${today}::date)
+        ORDER BY eap.is_primary DESC, eap.valid_from DESC LIMIT 1
+      ), updated_at = NOW()
+      WHERE e.organization_id = ${ctx.organizationId} AND e.id = ANY(${ids}::uuid[])
+    `,
+  ];
+}
+
+function addEmployeeAreaQueries(txn, ctx, employeeId, areaId, effectiveDate, { isPrimary = false } = {}) {
+  const from = normalizeAssignmentDate(effectiveDate);
+  const previousDay = getDayBefore(from);
+  return [
+    ...ensureEmployeeProfileQueries(txn, ctx, [employeeId]),
+    txn`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.organizationId} || ':' || ${employeeId}, 0))`,
+    ...(isPrimary ? [
+      // Close/split any existing primary period on a different area while preserving it as secondary
+      txn`
+        INSERT INTO employee_area_periods
+          (organization_id, employee_profile_id, area_id, valid_from, valid_to, is_primary, source)
+        SELECT organization_id, employee_profile_id, area_id, ${from}::date, valid_to, false, 'USER'
+        FROM employee_area_periods
+        WHERE organization_id = ${ctx.organizationId}
+          AND employee_profile_id = ${employeeId}
+          AND is_primary = true
+          AND area_id <> ${areaId}
+          AND valid_from < ${from}::date
+          AND (valid_to IS NULL OR valid_to >= ${from}::date)
+        ON CONFLICT DO NOTHING
+      `,
+      txn`
+        UPDATE employee_area_periods
+        SET valid_to = ${previousDay}::date, updated_at = NOW()
+        WHERE organization_id = ${ctx.organizationId}
+          AND employee_profile_id = ${employeeId}
+          AND is_primary = true
+          AND area_id <> ${areaId}
+          AND valid_from < ${from}::date
+          AND (valid_to IS NULL OR valid_to >= ${from}::date)
+      `,
+      txn`
+        UPDATE employee_area_periods
+        SET is_primary = false, updated_at = NOW()
+        WHERE organization_id = ${ctx.organizationId}
+          AND employee_profile_id = ${employeeId}
+          AND is_primary = true
+          AND area_id <> ${areaId}
+          AND valid_from = ${from}::date
+      `,
+    ] : []),
+    txn`
+      INSERT INTO employee_area_periods
+        (organization_id, employee_profile_id, area_id, valid_from, valid_to, is_primary, source)
+      SELECT e.organization_id, e.id, ${areaId}, ${from}::date, ep.ended_on,
+        (${isPrimary}::boolean OR NOT EXISTS (
+          SELECT 1 FROM employee_area_periods p
+          WHERE p.organization_id = e.organization_id AND p.employee_profile_id = e.id
+            AND p.is_primary = true AND p.valid_from <= ${from}::date
+            AND (p.valid_to IS NULL OR p.valid_to >= ${from}::date)
+        )),
+        'USER'
+      FROM employees e
+      JOIN employee_profiles ep ON ep.id = e.id AND ep.organization_id = e.organization_id
+      WHERE e.organization_id = ${ctx.organizationId} AND e.id = ${employeeId}
+        AND NOT EXISTS (
+          SELECT 1 FROM employee_area_periods cur
+          WHERE cur.organization_id = e.organization_id AND cur.employee_profile_id = e.id
+            AND cur.area_id = ${areaId} AND cur.valid_from <= ${from}::date
+            AND (cur.valid_to IS NULL OR cur.valid_to >= ${from}::date)
+        )
+    `,
+    ...syncPrimaryAreaProjectionQueries(txn, ctx, [employeeId], from),
+  ];
+}
+
+function setPrimaryEmployeeAreaQueries(txn, ctx, employeeId, areaId, effectiveDate) {
+  const from = normalizeAssignmentDate(effectiveDate);
+  const previousDay = getDayBefore(from);
+  return [
+    ...ensureEmployeeProfileQueries(txn, ctx, [employeeId]),
+    txn`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.organizationId} || ':' || ${employeeId}, 0))`,
+    // Demote current primary on another area (preserve assignment as non-primary)
+    txn`
+      INSERT INTO employee_area_periods
+        (organization_id, employee_profile_id, area_id, valid_from, valid_to, is_primary, source)
+      SELECT organization_id, employee_profile_id, area_id, ${from}::date, valid_to, false, 'USER'
+      FROM employee_area_periods
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND is_primary = true
+        AND area_id <> ${areaId}
+        AND valid_from < ${from}::date
+        AND (valid_to IS NULL OR valid_to >= ${from}::date)
+      ON CONFLICT DO NOTHING
+    `,
+    txn`
+      UPDATE employee_area_periods
+      SET valid_to = ${previousDay}::date, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND is_primary = true
+        AND area_id <> ${areaId}
+        AND valid_from < ${from}::date
+        AND (valid_to IS NULL OR valid_to >= ${from}::date)
+    `,
+    txn`
+      UPDATE employee_area_periods
+      SET is_primary = false, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND is_primary = true
+        AND area_id <> ${areaId}
+        AND valid_from = ${from}::date
+    `,
+    // Promote target area if already active from earlier, or update if valid_from = from, or insert
+    txn`
+      UPDATE employee_area_periods
+      SET valid_to = ${previousDay}::date, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND area_id = ${areaId}
+        AND is_primary = false
+        AND valid_from < ${from}::date
+        AND (valid_to IS NULL OR valid_to >= ${from}::date)
+    `,
+    txn`
+      UPDATE employee_area_periods
+      SET is_primary = true, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND area_id = ${areaId}
+        AND valid_from = ${from}::date
+    `,
+    txn`
+      INSERT INTO employee_area_periods
+        (organization_id, employee_profile_id, area_id, valid_from, valid_to, is_primary, source)
+      SELECT e.organization_id, e.id, ${areaId}, ${from}::date, ep.ended_on, true, 'USER'
+      FROM employees e
+      JOIN employee_profiles ep ON ep.id = e.id AND ep.organization_id = e.organization_id
+      WHERE e.organization_id = ${ctx.organizationId} AND e.id = ${employeeId}
+        AND NOT EXISTS (
+          SELECT 1 FROM employee_area_periods cur
+          WHERE cur.organization_id = e.organization_id AND cur.employee_profile_id = e.id
+            AND cur.area_id = ${areaId} AND cur.is_primary = true
+            AND cur.valid_from <= ${from}::date
+            AND (cur.valid_to IS NULL OR cur.valid_to >= ${from}::date)
+        )
+    `,
+    ...syncPrimaryAreaProjectionQueries(txn, ctx, [employeeId], from),
+  ];
+}
+
+function removeEmployeeAreaQueries(txn, ctx, employeeId, areaId, effectiveDate) {
+  const from = normalizeAssignmentDate(effectiveDate);
+  const previousDay = getDayBefore(from);
+  return [
+    txn`SELECT pg_advisory_xact_lock(hashtextextended(${ctx.organizationId} || ':' || ${employeeId}, 0))`,
+    txn`
+      UPDATE employee_area_periods
+      SET valid_to = ${previousDay}::date, updated_at = NOW()
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND area_id = ${areaId}
+        AND valid_from < ${from}::date
+        AND (valid_to IS NULL OR valid_to >= ${from}::date)
+    `,
+    txn`
+      DELETE FROM employee_area_periods
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND area_id = ${areaId}
+        AND valid_from = ${from}::date
+    `,
+    // If no primary remains active on `from`, promote the earliest remaining active area on `from`
+    txn`
+      UPDATE employee_area_periods eap
+      SET is_primary = true, updated_at = NOW()
+      WHERE eap.id = (
+        SELECT cand.id FROM employee_area_periods cand
+        WHERE cand.organization_id = ${ctx.organizationId}
+          AND cand.employee_profile_id = ${employeeId}
+          AND cand.valid_from <= ${from}::date
+          AND (cand.valid_to IS NULL OR cand.valid_to >= ${from}::date)
+        ORDER BY cand.valid_from ASC, cand.area_id ASC
+        LIMIT 1
+      )
+        AND NOT EXISTS (
+          SELECT 1 FROM employee_area_periods p
+          WHERE p.organization_id = ${ctx.organizationId}
+            AND p.employee_profile_id = ${employeeId}
+            AND p.is_primary = true
+            AND p.valid_from <= ${from}::date
+            AND (p.valid_to IS NULL OR p.valid_to >= ${from}::date)
+        )
+    `,
+    ...syncPrimaryAreaProjectionQueries(txn, ctx, [employeeId], from),
+  ];
+}
+
 /**
  * Build the shared, transactional employee-area transition. The normalized
  * employee_area_periods table is the temporal source of truth; employees.area_id
@@ -3536,6 +4035,7 @@ function employeeAreaTransitionQueries(txn, ctx, employeeIds, targetAreaId, effe
   const previousDay = getDayBefore(from);
   const today = getOperationalDate();
   return [
+    ...ensureEmployeeProfileQueries(txn, ctx, ids),
     // Serialize transitions per employee without blocking unrelated workers.
     txn`
       SELECT pg_advisory_xact_lock(hashtextextended(${ctx.organizationId} || ':' || employee_id::text, 0))

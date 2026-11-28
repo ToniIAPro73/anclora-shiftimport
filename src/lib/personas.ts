@@ -13,7 +13,9 @@ export interface Persona {
   employeeId: string | null;
   employeeExternalId: string | null;
   areaId: string | null;
+  areaIds?: string[];
   areaName?: string | null;
+  areaNames?: string[];
   status: 'active' | 'inactive' | 'pending_access';
   isCurrentUser: boolean;
   isLinked: boolean;
@@ -48,7 +50,11 @@ export function buildPersonas(
     }
 
     const areaId = emp?.areaId ?? m.employeeAreaId ?? m.scopedAreaId ?? null;
+    const areaIds = emp?.areaIds && emp.areaIds.length > 0
+      ? emp.areaIds
+      : (areaId ? [areaId] : []);
     const areaName = areaId ? areaMap.get(areaId) ?? null : null;
+    const areaNames = areaIds.map((id) => areaMap.get(id)).filter((name): name is string => Boolean(name));
 
     personas.push({
       id: m.userId,
@@ -66,7 +72,9 @@ export function buildPersonas(
       employeeId: emp?.id ?? m.employeeId ?? null,
       employeeExternalId: emp?.externalEmployeeId ?? m.employeeExternalId ?? null,
       areaId,
+      areaIds,
       areaName,
+      areaNames,
       status: emp?.status ?? 'active',
       isCurrentUser: Boolean(currentUserId && m.userId === currentUserId),
       isLinked: Boolean(emp || m.employeeId),
@@ -83,7 +91,11 @@ export function buildPersonas(
     }
 
     const areaId = emp.areaId ?? null;
+    const areaIds = emp.areaIds && emp.areaIds.length > 0
+      ? emp.areaIds
+      : (areaId ? [areaId] : []);
     const areaName = areaId ? areaMap.get(areaId) ?? null : null;
+    const areaNames = areaIds.map((id) => areaMap.get(id)).filter((name): name is string => Boolean(name));
 
     personas.push({
       id: `emp-${emp.id}`,
@@ -98,7 +110,9 @@ export function buildPersonas(
       employeeId: emp.id,
       employeeExternalId: emp.externalEmployeeId ?? null,
       areaId,
+      areaIds,
       areaName,
+      areaNames,
       status: emp.status ?? 'active',
       isCurrentUser: false,
       isLinked: false,
@@ -140,9 +154,10 @@ export function filterPersonas(personas: Persona[], filters: PersonaFilterOption
     }
 
     if (filters.areaId && filters.areaId !== 'all') {
+      const pAreas = p.areaIds && p.areaIds.length > 0 ? p.areaIds : (p.areaId ? [p.areaId] : []);
       if (filters.areaId === 'none') {
-        if (p.areaId !== null) return false;
-      } else if (p.areaId !== filters.areaId) {
+        if (pAreas.length > 0) return false;
+      } else if (!pAreas.includes(filters.areaId)) {
         return false;
       }
     }

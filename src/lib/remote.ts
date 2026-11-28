@@ -17,6 +17,7 @@ export interface RemoteEmployee {
   name: string;
   userId: string | null;
   areaId?: string | null;
+  areaIds?: string[];
   status: 'active' | 'inactive' | 'pending_access';
 }
 
@@ -418,6 +419,7 @@ export type EmployeeMatchKind = 'recognized' | 'recognized_inactive' | 'recogniz
 interface RemoteShiftRow {
   id: string;
   employeeId: string;
+  areaId?: string | null;
   date: string;
   startTime: string | null;
   endTime: string | null;
@@ -449,6 +451,7 @@ const toShift = (row: RemoteShiftRow): Shift => ({
   location: row.location,
   origin: row.origin === 'MAN' ? 'MAN' : 'IMP',
   employeeId: row.employeeId,
+  areaId: row.areaId ?? null,
   acknowledgementStatus: row.acknowledgementStatus,
   acknowledgedAt: row.acknowledgedAt,
   layer: row.layer,
@@ -463,9 +466,10 @@ const toShift = (row: RemoteShiftRow): Shift => ({
   hasHistory: row.hasHistory === true,
 });
 
-export async function loadRemoteShifts(employeeId: string): Promise<Shift[]> {
+export async function loadRemoteShifts(employeeId: string, areaId?: string | null): Promise<Shift[]> {
+  const areaQuery = areaId ? `&areaId=${encodeURIComponent(areaId)}` : '';
   const payload = await apiFetch<{ shifts: RemoteShiftRow[] }>(
-    `/api/shifts?employeeId=${encodeURIComponent(employeeId)}`,
+    `/api/shifts?employeeId=${encodeURIComponent(employeeId)}${areaQuery}`,
   );
   return payload.shifts.map(toShift);
 }
@@ -895,6 +899,8 @@ export async function updateRemoteEmployee(input: {
   name?: string;
   externalEmployeeId?: string;
   areaId?: string | null;
+  areaIds?: string[];
+  primaryAreaId?: string | null;
   areaName?: string;
   status?: 'active' | 'inactive' | 'pending_access';
 }): Promise<RemoteEmployee> {
@@ -1851,10 +1857,16 @@ export interface RemoteCalendarStats {
   projection: { realizedMinutes: number; plannedMinutes: number; projectedMinutes: number };
 }
 
-export async function loadCalendarStats(employeeId: string, year: number, month?: number): Promise<RemoteCalendarStats> {
+export async function loadCalendarStats(
+  employeeId: string,
+  year: number,
+  month?: number,
+  areaId?: string | null,
+): Promise<RemoteCalendarStats> {
   const monthParam = month ? `&month=${month}` : '';
+  const areaParam = areaId ? `&areaId=${encodeURIComponent(areaId)}` : '';
   return apiFetch<RemoteCalendarStats>(
-    `/api/calendar/stats?employeeId=${encodeURIComponent(employeeId)}&year=${year}${monthParam}`,
+    `/api/calendar/stats?employeeId=${encodeURIComponent(employeeId)}&year=${year}${monthParam}${areaParam}`,
   );
 }
 

@@ -272,8 +272,11 @@ export function resolveAccessScope(membership) {
 export function employeeRowInScope(scope, row) {
   if (!scope || !row) return false;
   if (scope.type === 'SELF') return row.id === scope.employeeId;
-  if (scope.type === 'AREA') return row.area_id === scope.areaId;
-  if (scope.type === 'AREAS') return (scope.areaIds || []).includes(row.area_id);
+  const rowAreas = Array.isArray(row.area_ids)
+    ? row.area_ids
+    : (row.area_id ? [row.area_id] : []);
+  if (scope.type === 'AREA') return rowAreas.includes(scope.areaId);
+  if (scope.type === 'AREAS') return rowAreas.some((id) => (scope.areaIds || []).includes(id));
   if (scope.type === 'EMPLOYEES') return (scope.employeeIds || []).includes(row.id);
   return true; // ORGANIZATION
 }
