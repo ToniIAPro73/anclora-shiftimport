@@ -62,12 +62,16 @@ export function CalendarToolbar({
   const monthNames = tl('calendar.months');
   return (
     <div className="calendar-toolbar" data-testid="calendar-toolbar">
-      <div className="calendar-toolbar__heading">
-        <p className="calendar-toolbar__eyebrow">{t('shell.calendar')}</p>
-      </div>
+      {/* The section is already named by the active navigation item: the title is kept for assistive tech only. */}
+      <h1 className="calendar-toolbar__sr-title">{t('shell.calendar')}</h1>
+      {/* Filters grow from the left; a control hidden by role/config simply leaves no slot, so the rest expand. */}
+      {(areaControl || employeeControl) && (
+        <div className="calendar-toolbar__filters" data-testid="calendar-toolbar-filters">
+          {areaControl}
+          {employeeControl}
+        </div>
+      )}
       <div className="calendar-toolbar__controls">
-        {areaControl}
-        {employeeControl}
         {onOpenStats && (
           <button
             type="button"

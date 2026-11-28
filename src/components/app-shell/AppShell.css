@@ -154,28 +154,27 @@
    showed on desktop. They only exist in the drawer layout (≤980px, see the media query below). */
 .app-shell .app-shell__mobile-menu,
 .app-shell .app-shell__mobile-close { display: none; }
-.app-shell__main { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; padding: 18px 24px 20px; }
+.app-shell__main { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; padding: 12px 20px 12px; }
 .app-shell__main-context { flex: 0 0 auto; min-width: 0; margin: -4px 0 12px; }
 .app-shell__main-context .team-bar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 12px; margin: 0; padding: 0 2px 10px; border-bottom: 1px solid var(--border-soft); }
 .app-shell__main-context .team-bar > label { display: grid; gap: 4px; min-width: min(190px, 100%); color: var(--text-subtle); font-size: 0.67rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
 .app-shell__main-context .team-bar > label > strong { color: var(--text-primary); font-size: 0.78rem; letter-spacing: normal; text-transform: none; }
 .app-shell__main-context .team-bar .btn-outline,
 .app-shell__main-context .team-bar .btn-gold { margin: 0; }
-.calendar-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex: 0 0 auto; min-height: 56px; margin-bottom: 10px; padding: 0 2px; }
-/* The heading keeps its own width ("CALENDARIO" never shrinks under the
-   controls) and the controls wrap onto another row instead of overflowing
-   leftwards over the heading or behind the sidebar on narrow desktops. */
-.calendar-toolbar__heading { flex: 0 0 auto; min-width: 0; white-space: nowrap; }
-.calendar-toolbar__controls { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 10px; min-width: 0; flex: 1 1 auto; }
-.calendar-toolbar__employee-filter { min-width: min(180px, 22vw); max-width: 240px; }
-.calendar-toolbar__area-filter { min-width: min(132px, 18vw); max-width: 180px; flex: 0 1 auto; }
+.calendar-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; flex: 0 0 auto; margin-bottom: 8px; padding: 0 2px; }
+.calendar-toolbar__sr-title { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Filters: left-aligned, fluid. Only the controls actually rendered take space; the employee selector absorbs whatever the area
+   selector (or any control hidden by role/configuration) leaves free. */
+.calendar-toolbar__filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; flex: 1 1 320px; min-width: 0; max-width: 680px; }
+.calendar-toolbar__area-filter { flex: 0 1 180px; min-width: 120px; }
+.calendar-toolbar__employee-filter { flex: 1 1 220px; min-width: 160px; }
 .calendar-toolbar__employee-readonly,
-.calendar-toolbar__employee-placeholder { display: grid; min-width: min(150px, 24vw); max-width: 240px; gap: 3px; padding: 0 2px; }
+.calendar-toolbar__employee-placeholder { display: grid; flex: 1 1 200px; min-width: 140px; gap: 3px; padding: 0 2px; }
+/* Actions (tools, count, refresh, month): pushed right and kept on the same row as the filters while they fit. */
+.calendar-toolbar__controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; flex: 0 1 auto; margin-left: auto; }
 .calendar-toolbar__employee-label { color: var(--text-subtle); font-size: 0.66rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
 .calendar-toolbar__employee-readonly strong,
 .calendar-toolbar__employee-placeholder strong { overflow: hidden; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; font-size: 0.8rem; }
-.calendar-toolbar__eyebrow { color: var(--text-subtle); font-size: 0.66rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
-.calendar-toolbar__title { margin-top: 2px; font-size: clamp(1.35rem, 2vw, 1.8rem); line-height: 1.05; }
 .calendar-toolbar__count { padding: 6px 10px; border: 1px solid var(--glass-border); border-radius: 999px; color: var(--text-muted); font-size: 0.76rem; font-weight: 800; white-space: nowrap; }
 .calendar-toolbar__refresh-button {
   display: inline-flex;
@@ -214,7 +213,7 @@
 .calendar-toolbar__tool-button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .calendar-toolbar__tool-button--warning { color: var(--warning, #f59e0b); border-color: color-mix(in srgb, var(--warning, #f59e0b) 55%, transparent); padding: 0 10px; }
 .calendar-toolbar__tool-badge { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--warning, #f59e0b); color: #10141c; font-size: 0.74rem; font-weight: 900; line-height: 1.3; text-align: center; }
-.calendar-toolbar .month-navigator { min-width: 220px; }
+.calendar-toolbar .month-navigator { min-width: 0; }
 .dashboard-sign-in-hint { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .planner-scope-unavailable { display: grid; flex: 1; place-items: center; }
 .planner-scope-unavailable .card { width: min(100%, 680px); padding: 32px; }
@@ -250,11 +249,9 @@
   .app-shell__main-context .team-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); align-items: end; }
 }
 
-/* Tablets: the heading used to shrink (min-width: 0) while the controls overflowed over it ("CALENDARIO" under "Empleado:"). */
+/* Tablets: filters take the first row in full width when the actions do not fit beside them. */
 @media (min-width: 561px) and (max-width: 980px) {
-  .calendar-toolbar__heading { flex: 0 0 auto; }
-  .calendar-toolbar__title { white-space: nowrap; }
-  .calendar-toolbar__controls { flex-wrap: wrap; }
+  .calendar-toolbar__filters { max-width: none; }
 }
 
 @media (max-width: 560px) {
@@ -269,13 +266,14 @@
   .app-shell__main { padding: 12px 10px 16px; }
   .app-shell__main-context { margin-bottom: 8px; }
   .app-shell__main-context .team-bar { grid-template-columns: 1fr; gap: 8px; padding-bottom: 8px; }
-  .calendar-toolbar { align-items: flex-start; flex-direction: column; gap: 6px; margin-bottom: 6px; }
-  .calendar-toolbar__controls { width: 100%; flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
+  .calendar-toolbar { gap: 6px; margin-bottom: 6px; }
+  .calendar-toolbar__filters { flex: 1 1 100%; max-width: none; gap: 6px; }
+  .calendar-toolbar__controls { width: 100%; justify-content: flex-start; gap: 6px; margin-left: 0; }
   .calendar-toolbar__employee-filter .modal-select-trigger { min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
-  .calendar-toolbar__employee-filter { min-width: 0; max-width: none; flex: 1 1 170px; }
-  .calendar-toolbar__area-filter { min-width: 0; max-width: 160px; flex: 0 1 132px; }
+  .calendar-toolbar__employee-filter { min-width: 0; flex: 1 1 170px; }
+  .calendar-toolbar__area-filter { min-width: 0; flex: 0 1 132px; }
   .calendar-toolbar__employee-readonly,
-  .calendar-toolbar__employee-placeholder { min-width: 0; max-width: none; flex: 1 1 140px; }
+  .calendar-toolbar__employee-placeholder { min-width: 0; flex: 1 1 140px; }
   .calendar-toolbar__count { flex: 0 0 auto; }
   .calendar-toolbar__tool-label { display: none; }
   .calendar-toolbar__tool-button { width: 36px; padding: 0; }

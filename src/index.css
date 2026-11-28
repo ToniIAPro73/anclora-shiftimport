@@ -2705,7 +2705,7 @@ select:disabled {
   min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 8px;
+  padding-bottom: 4px;
   scrollbar-width: thin;
   scrollbar-color: var(--glass-border) transparent;
 }
@@ -2735,7 +2735,7 @@ select:disabled {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   flex-shrink: 0;
 }
 
@@ -2745,7 +2745,7 @@ select:disabled {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.1em;
-  padding: 4px 0;
+  padding: 2px 0;
 }
 
 .month-grid-cells {
