@@ -107,7 +107,7 @@ function makeFakeSql({ areas = [] } = {}) {
       return Promise.resolve(target ? [target] : []);
     }
     if (text.startsWith('UPDATE areas SET name')) {
-      const [name, code, id, organizationId] = values;
+      const [name, code, active, id, organizationId] = values;
       const normalized = name.trim().toLowerCase();
       if (areas.some((a) => a.organization_id === organizationId && a.active && a.id !== id && a.name.trim().toLowerCase() === normalized)) {
         return Promise.reject(duplicateError());
@@ -116,6 +116,7 @@ function makeFakeSql({ areas = [] } = {}) {
       if (target) {
         target.name = name;
         target.code = code;
+        target.active = active;
       }
       return Promise.resolve(target ? [target] : []);
     }
@@ -217,6 +218,19 @@ describe('PATCH /api/areas', () => {
     const res = await call('PATCH', { body: { id: 'area-ops', reactivate: true } });
     expect(res.statusCode).toBe(200);
     expect(res.body.area.active).toBe(true);
+  });
+
+  it('edits and reactivates an inactive area in one request, keeping a null code null', async () => {
+    await call('PATCH', { body: { id: 'area-ops', deactivate: true } });
+    const res = await call('PATCH', { body: { id: 'area-ops', name: 'Operaciones', code: null, active: true } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.area).toMatchObject({ id: 'area-ops', name: 'Operaciones', code: null, active: true });
+  });
+
+  it('serializes a legacy literal "null" code as null', async () => {
+    const res = await call('PATCH', { body: { id: 'area-adm', code: 'null' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.area.code).toBeNull();
   });
 
   it('returns 404 for an area of another organization (no leak)', async () => {

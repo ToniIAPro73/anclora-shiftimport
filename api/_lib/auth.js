@@ -81,8 +81,33 @@ export async function resolveContext(req, sql) {
     return null;
   }
 
+  // One round trip: the session row (same guarantees as before — matching
+  // token hash, ACTIVE account, not expired) plus the user's memberships with
+  // their organization and the user's active employee in each organization.
+  // Previously three sequential queries (session → memberships → employee).
   const rows = await sql`
-    SELECT u.id, u.email, u.display_name, u.account_status, s.expires_at
+    SELECT u.id, u.email, u.display_name, u.account_status, s.expires_at,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'organization_id', m.organization_id,
+          'role', m.role,
+          'scoped_area_id', m.scoped_area_id,
+          'planner_scope_type', m.planner_scope_type,
+          'organization_name', o.name,
+          'organization_plan', o.plan,
+          'employee_id', (
+            SELECT e.id FROM employees e
+            WHERE e.organization_id = m.organization_id
+              AND e.user_id = u.id
+              AND e.status = 'active'
+            ORDER BY e.id
+            LIMIT 1
+          )
+        ))
+        FROM memberships m
+        JOIN organizations o ON o.id = m.organization_id
+        WHERE m.user_id = u.id
+      ), '[]'::json) AS memberships
     FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ${hashToken(token)}
@@ -94,7 +119,10 @@ export async function resolveContext(req, sql) {
   }
   const user = { id: rows[0].id, email: rows[0].email, displayName: rows[0].display_name };
 
-  const memberships = await sql`
+  // Rows without the aggregated column (older test doubles of the session
+  // query) fall back to the previous per-step queries; same result.
+  const aggregated = Array.isArray(rows[0].memberships) ? rows[0].memberships : null;
+  const memberships = aggregated ?? await sql`
     SELECT m.organization_id, m.role, m.scoped_area_id, m.planner_scope_type,
            o.name AS organization_name, o.plan AS organization_plan
     FROM memberships m
@@ -119,13 +147,17 @@ export async function resolveContext(req, sql) {
   let scopedEmployeeIds = [];
 
   if (membership) {
-    const employeeRows = await sql`
-      SELECT id FROM employees
-      WHERE organization_id = ${membership.organization_id}
-        AND user_id = ${user.id}
-        AND status = 'active'
-    `;
-    employeeId = employeeRows[0]?.id ?? null;
+    if (aggregated) {
+      employeeId = membership.employee_id ?? null;
+    } else {
+      const employeeRows = await sql`
+        SELECT id FROM employees
+        WHERE organization_id = ${membership.organization_id}
+          AND user_id = ${user.id}
+          AND status = 'active'
+      `;
+      employeeId = employeeRows[0]?.id ?? null;
+    }
 
     if (membership.role === 'PLANNER') {
       try {

@@ -35,6 +35,8 @@ export function handleError(res, error) {
     // upgrade UX instead of a generic error banner — never inferred from
     // the message string.
     ...(status < 500 && code ? { code } : {}),
+    ...(status < 500 && error?.details && typeof error.details === 'object'
+      ? { details: error.details } : {}),
     ...(status < 500 && error?.conflictingAssignmentId
       ? { conflictingAssignmentId: error.conflictingAssignmentId } : {}),
     ...(status < 500 && error?.fullDayType

@@ -16,6 +16,22 @@ import { handleError, sendJson } from '../_lib/http.js';
  * Tenant isolation: organization_id always comes from the session context;
  * an id from another organization is a 404 'Area not found' (no leak).
  */
+function normalizeCode(value) {
+  if (value === null || value === undefined) return null;
+  const code = String(value).trim();
+  return code && code.toLowerCase() !== 'null' ? code : null;
+}
+
+function mapArea(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    code: normalizeCode(row.code),
+    active: row.active,
+    createdAt: row.created_at,
+  };
+}
+
 export default async function handler(req, res) {
   try {
     const sql = getSql();
@@ -29,13 +45,7 @@ export default async function handler(req, res) {
         ORDER BY name ASC
       `;
       return sendJson(res, 200, {
-        areas: rows.map((row) => ({
-          id: row.id,
-          name: row.name,
-          code: row.code,
-          active: row.active,
-          createdAt: row.created_at,
-        })),
+        areas: rows.map(mapArea),
       });
     }
 
@@ -46,7 +56,7 @@ export default async function handler(req, res) {
       if (!name) {
         return sendJson(res, 400, { error: 'Area name is required' });
       }
-      const code = String(req.body?.code ?? '').trim() || null;
+      const code = normalizeCode(req.body?.code);
 
       // Normalized uniqueness is enforced by the partial unique indexes
       // (areas_org_name_idx / areas_org_code_idx); a violation surfaces as a
@@ -64,9 +74,7 @@ export default async function handler(req, res) {
           targetId: row.id,
           metadata: { name: row.name, code: row.code },
         });
-        return sendJson(res, 201, {
-          area: { id: row.id, name: row.name, code: row.code, active: row.active, createdAt: row.created_at },
-        });
+        return sendJson(res, 201, { area: mapArea(row) });
       } catch (error) {
         if (error?.code === '23505') {
           return sendJson(res, 409, { error: 'An area with this name or code already exists' });
@@ -88,53 +96,45 @@ export default async function handler(req, res) {
         return sendJson(res, 404, { error: 'Area not found' });
       }
 
-      const deactivate = req.body?.deactivate === true || req.body?.active === false;
-      if (deactivate) {
-        const rows = await sql`
-          UPDATE areas SET active = FALSE, updated_at = NOW()
-          WHERE id = ${id} AND organization_id = ${ctx.organizationId}
-          RETURNING id, name, code, active, created_at
-        `;
-        const row = rows[0];
-        await recordAuditEvent(sql, ctx, {
-          eventType: 'AREA_DEACTIVATED',
-          targetType: 'AREA',
-          targetId: row.id,
-          metadata: { name: row.name },
-        });
-        return sendJson(res, 200, {
-          area: { id: row.id, name: row.name, code: row.code, active: row.active, createdAt: row.created_at },
-        });
-      }
-
-      const reactivate = req.body?.reactivate === true || (req.body?.active === true && existing[0].active === false);
-      if (reactivate && req.body?.name === undefined && req.body?.code === undefined) {
-        const rows = await sql`
-          UPDATE areas SET active = TRUE, updated_at = NOW()
-          WHERE id = ${id} AND organization_id = ${ctx.organizationId}
-          RETURNING id, name, code, active, created_at
-        `;
-        const row = rows[0];
-        await recordAuditEvent(sql, ctx, {
-          eventType: 'AREA_REACTIVATED',
-          targetType: 'AREA',
-          targetId: row.id,
-          metadata: { name: row.name },
-        });
-        return sendJson(res, 200, {
-          area: { id: row.id, name: row.name, code: row.code, active: row.active, createdAt: row.created_at },
-        });
-      }
-
       const current = existing[0];
-      const name = req.body?.name !== undefined ? String(req.body.name).trim() : current.name;
+      const hasName = req.body?.name !== undefined;
+      const hasCode = req.body?.code !== undefined;
+      const deactivate = req.body?.deactivate === true || req.body?.active === false;
+      const reactivate = !deactivate && (req.body?.reactivate === true || req.body?.active === true);
+
+      // Pure status toggles keep their dedicated audit events.
+      if ((deactivate || reactivate) && !hasName && !hasCode) {
+        const rows = deactivate
+          ? await sql`
+            UPDATE areas SET active = FALSE, updated_at = NOW()
+            WHERE id = ${id} AND organization_id = ${ctx.organizationId}
+            RETURNING id, name, code, active, created_at
+          `
+          : await sql`
+            UPDATE areas SET active = TRUE, updated_at = NOW()
+            WHERE id = ${id} AND organization_id = ${ctx.organizationId}
+            RETURNING id, name, code, active, created_at
+          `;
+        const row = rows[0];
+        await recordAuditEvent(sql, ctx, {
+          eventType: deactivate ? 'AREA_DEACTIVATED' : 'AREA_REACTIVATED',
+          targetType: 'AREA',
+          targetId: row.id,
+          metadata: { name: row.name },
+        });
+        return sendJson(res, 200, { area: mapArea(row) });
+      }
+
+      const name = hasName ? String(req.body.name ?? '').trim() : current.name;
       if (!name) {
         return sendJson(res, 400, { error: 'Area name is required' });
       }
-      const code = req.body?.code !== undefined ? String(req.body.code).trim() || null : current.code;
+      // A null/empty code clears it; never persist the literal string "null".
+      const code = normalizeCode(hasCode ? req.body.code : current.code);
+      const active = deactivate ? false : (reactivate ? true : current.active);
       try {
         const rows = await sql`
-          UPDATE areas SET name = ${name}, code = ${code}, updated_at = NOW()
+          UPDATE areas SET name = ${name}, code = ${code}, active = ${active}, updated_at = NOW()
           WHERE id = ${id} AND organization_id = ${ctx.organizationId}
           RETURNING id, name, code, active, created_at
         `;
@@ -143,11 +143,13 @@ export default async function handler(req, res) {
           eventType: 'AREA_UPDATED',
           targetType: 'AREA',
           targetId: row.id,
-          metadata: { name: row.name, code: row.code },
+          metadata: {
+            name: row.name,
+            code: row.code,
+            ...(row.active !== current.active ? { active: row.active } : {}),
+          },
         });
-        return sendJson(res, 200, {
-          area: { id: row.id, name: row.name, code: row.code, active: row.active, createdAt: row.created_at },
-        });
+        return sendJson(res, 200, { area: mapArea(row) });
       } catch (error) {
         if (error?.code === '23505') {
           return sendJson(res, 409, { error: 'An area with this name or code already exists' });

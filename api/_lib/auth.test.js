@@ -253,3 +253,48 @@ describe('resolveEffectiveAccessScope — approved D-05 rule', () => {
       .rejects.toMatchObject({ status: 403, code: 'SCOPE_UNAVAILABLE' });
   });
 });
+
+describe('resolveContext — single round trip', () => {
+  const ORG_A = 'org-a';
+  const ORG_B = 'org-b';
+  const makeAggregatedSql = (memberships) => {
+    const calls = [];
+    const sql = (strings, ...values) => {
+      const text = strings.join(' ? ').replace(/\s+/g, ' ').trim();
+      calls.push(text);
+      if (text.includes('FROM sessions')) {
+        return Promise.resolve([{ id: 'user-1', email: 'u@example.com', display_name: 'U', account_status: 'ACTIVE', expires_at: new Date(Date.now() + 60_000), memberships }]);
+      }
+      return Promise.resolve([]);
+    };
+    return { sql, calls };
+  };
+  const req = (org) => ({ headers: { cookie: 'anclora_session=tok', ...(org ? { 'x-organization-id': org } : {}) } });
+
+  it('resolves session, memberships and active employee from one query (same guarantees in its WHERE clause)', async () => {
+    const { sql, calls } = makeAggregatedSql([
+      { organization_id: ORG_A, role: 'ADMIN', scoped_area_id: null, planner_scope_type: null, organization_name: 'A', organization_plan: 'team', employee_id: 'emp-1' },
+    ]);
+    const ctx = await resolveContext(req(), sql);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("u.account_status = 'ACTIVE'");
+    expect(calls[0]).toContain('s.expires_at > NOW()');
+    expect(calls[0]).toContain('s.token_hash = ?');
+    expect(ctx).toMatchObject({ organizationId: ORG_A, role: 'ADMIN', plan: 'team', employeeId: 'emp-1' });
+  });
+
+  it('keeps explicit organization selection: an org the user does not belong to resolves to no active organization', async () => {
+    const { sql } = makeAggregatedSql([
+      { organization_id: ORG_A, role: 'ADMIN', organization_name: 'A', organization_plan: 'team', employee_id: null },
+      { organization_id: ORG_B, role: 'EMPLOYEE', organization_name: 'B', organization_plan: 'team', employee_id: 'emp-b' },
+    ]);
+    expect((await resolveContext(req(), sql)).organizationId).toBeNull();
+    expect((await resolveContext(req('org-foreign'), sql)).organizationId).toBeNull();
+    expect(await resolveContext(req(ORG_B), sql)).toMatchObject({ organizationId: ORG_B, role: 'EMPLOYEE', employeeId: 'emp-b' });
+  });
+
+  it('a user without memberships gets an organization-less context', async () => {
+    const { sql } = makeAggregatedSql([]);
+    expect(await resolveContext(req(), sql)).toMatchObject({ organizationId: null, role: null, memberships: [] });
+  });
+});

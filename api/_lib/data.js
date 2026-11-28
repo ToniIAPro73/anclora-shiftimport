@@ -375,8 +375,16 @@ export async function assertEmployeeInAreaOnDate(sql, ctx, employeeId, areaId, d
   `;
   if (periodRows.length > 0) {
     if (!periodRows.some((r) => r.area_id === areaId)) {
+      const rangeRows = await sql`
+        SELECT TO_CHAR(MIN(valid_from), 'YYYY-MM-DD') AS valid_from
+        FROM employee_area_periods
+        WHERE organization_id = ${ctx.organizationId}
+          AND employee_profile_id = ${employeeId}
+          AND area_id = ${areaId}
+      `;
       const error = new HttpError(422, 'Employee does not belong to the selected area on this date');
       error.code = 'EMPLOYEE_AREA_MISMATCH';
+      error.details = { areaId, date: targetDate, validFrom: rangeRows[0]?.valid_from ?? null };
       throw error;
     }
     return;
@@ -389,8 +397,16 @@ export async function assertEmployeeInAreaOnDate(sql, ctx, employeeId, areaId, d
     LIMIT 1
   `;
   if (anyPeriodRows.length > 0) {
+    const rangeRows = await sql`
+      SELECT TO_CHAR(MIN(valid_from), 'YYYY-MM-DD') AS valid_from
+      FROM employee_area_periods
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ${employeeId}
+        AND area_id = ${areaId}
+    `;
     const error = new HttpError(422, 'Employee does not belong to the selected area on this date');
     error.code = 'EMPLOYEE_AREA_MISMATCH';
+    error.details = { areaId, date: targetDate, validFrom: rangeRows[0]?.valid_from ?? null };
     throw error;
   }
   const empRows = await sql`
@@ -3684,17 +3700,38 @@ export async function bulkMoveEmployeesArea(sql, ctx, input) {
     await assertEmployeeInOrg(sql, ctx, empId);
   }
 
-  await sql.transaction((txn) => employeeAreaTransitionQueries(
-    txn, ctx, employeeIds, targetAreaId, effectiveDate,
-  ));
+  let affectedIds = employeeIds;
+  if (targetAreaId) {
+    const alreadyRows = await sql`
+      SELECT employee_profile_id
+      FROM employee_area_periods
+      WHERE organization_id = ${ctx.organizationId}
+        AND employee_profile_id = ANY(${employeeIds}::uuid[])
+        AND area_id = ${targetAreaId}
+        AND valid_from <= ${effectiveDate}::date
+        AND (valid_to IS NULL OR valid_to >= ${effectiveDate}::date)
+    `;
+    const alreadySet = new Set(alreadyRows.map((r) => r.employee_profile_id));
+    affectedIds = employeeIds.filter((id) => !alreadySet.has(id));
+    if (affectedIds.length > 0) {
+      await sql.transaction((txn) => affectedIds.flatMap(
+        (empId) => addEmployeeAreaQueries(txn, ctx, empId, targetAreaId, effectiveDate, { isPrimary: false }),
+      ));
+    }
+  } else {
+    await sql.transaction((txn) => employeeAreaTransitionQueries(
+      txn, ctx, employeeIds, null, effectiveDate,
+    ));
+  }
 
   await recordAuditEvent(sql, ctx, {
     eventType: 'ASSIGNMENT_UPDATED',
     targetType: 'AREA',
     targetId: targetAreaId || 'UNASSIGNED',
     metadata: {
-      action: 'BULK_MOVE_EMPLOYEES',
-      employeeIds,
+      action: targetAreaId ? 'BULK_ADD_EMPLOYEES_AREA' : 'BULK_MOVE_EMPLOYEES',
+      employeeIds: affectedIds,
+      skippedEmployeeIds: employeeIds.filter((id) => !affectedIds.includes(id)),
       targetAreaId,
       effectiveDate,
     },
@@ -3702,7 +3739,8 @@ export async function bulkMoveEmployeesArea(sql, ctx, input) {
 
   return {
     moved: true,
-    count: employeeIds.length,
+    count: affectedIds.length,
+    skippedCount: employeeIds.length - affectedIds.length,
     targetAreaId,
     effectiveDate,
   };
@@ -3714,8 +3752,11 @@ function ensureEmployeeProfileQueries(txn, ctx, employeeIds) {
   return [
     txn`
       INSERT INTO organization_people (id, organization_id, user_id, status)
+      -- Operational person: no login and no invitation is a valid ACTIVE person
+      -- (migration 0051). PENDING_INVITATION is reserved for the invitation
+      -- flow, which always creates its single PENDING invitation atomically.
       SELECT e.id, e.organization_id, e.user_id,
-        CASE WHEN e.user_id IS NULL THEN 'PENDING_INVITATION' ELSE 'ACTIVE' END
+        CASE WHEN e.status = 'inactive' THEN 'INACTIVE' ELSE 'ACTIVE' END
       FROM employees e
       WHERE e.organization_id = ${ctx.organizationId}
         AND e.id = ANY(${ids}::uuid[])
@@ -3741,11 +3782,8 @@ function ensureEmployeeProfileQueries(txn, ctx, employeeIds) {
           e.id
         ),
         e.external_employee_id, e.name,
-        CASE
-          WHEN e.status = 'inactive' THEN 'INACTIVE'
-          WHEN e.status = 'pending_access' THEN 'PENDING_ACCESS'
-          ELSE 'ACTIVE'
-        END
+        -- employment_status is labor state, not access state ('pending_access' is ACTIVE employment).
+        CASE WHEN e.status = 'inactive' THEN 'INACTIVE' ELSE 'ACTIVE' END
       FROM employees e
       WHERE e.organization_id = ${ctx.organizationId}
         AND e.id = ANY(${ids}::uuid[])
@@ -3877,16 +3915,33 @@ function addEmployeeAreaQueries(txn, ctx, employeeId, areaId, effectiveDate, { i
     txn`
       INSERT INTO employee_area_periods
         (organization_id, employee_profile_id, area_id, valid_from, valid_to, is_primary, source)
-      SELECT e.organization_id, e.id, ${areaId}, ${from}::date, ep.ended_on,
+      SELECT e.organization_id, e.id, ${areaId}, ${from}::date, bound.valid_to,
         (${isPrimary}::boolean OR NOT EXISTS (
           SELECT 1 FROM employee_area_periods p
           WHERE p.organization_id = e.organization_id AND p.employee_profile_id = e.id
-            AND p.is_primary = true AND p.valid_from <= ${from}::date
+            AND p.is_primary = true
             AND (p.valid_to IS NULL OR p.valid_to >= ${from}::date)
+            AND (bound.valid_to IS NULL OR p.valid_from <= bound.valid_to)
         )),
         'USER'
       FROM employees e
       JOIN employee_profiles ep ON ep.id = e.id AND ep.organization_id = e.organization_id
+      -- Additive and history-preserving: a later period in the same area is
+      -- never overlapped (no_same_area_overlap_excl); the new period ends the
+      -- day before it starts, or at the labor tenure end.
+      CROSS JOIN LATERAL (
+        SELECT CASE
+          WHEN nxt.next_from IS NULL THEN ep.ended_on
+          WHEN ep.ended_on IS NULL THEN nxt.next_from - 1
+          ELSE LEAST(ep.ended_on, nxt.next_from - 1)
+        END AS valid_to
+        FROM (
+          SELECT MIN(fut.valid_from) AS next_from
+          FROM employee_area_periods fut
+          WHERE fut.organization_id = e.organization_id AND fut.employee_profile_id = e.id
+            AND fut.area_id = ${areaId} AND fut.valid_from > ${from}::date
+        ) nxt
+      ) bound
       WHERE e.organization_id = ${ctx.organizationId} AND e.id = ${employeeId}
         AND NOT EXISTS (
           SELECT 1 FROM employee_area_periods cur

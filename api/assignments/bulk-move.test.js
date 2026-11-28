@@ -67,6 +67,9 @@ function makeFakeSql({ assignments = [], employees = [], areas = [], memberships
 
     // Bulk writes must touch only the employeeIds parameter, not the whole org.
     if (text.startsWith('UPDATE operational_assignments SET valid_to = ?')) {
+      if (text.includes('SELECT eap.area_id FROM employee_area_periods')) {
+        return Promise.resolve([]);
+      }
       const effDate = values[0];
       const orgId = values[1];
       const employeeIds = Array.isArray(values[2]) ? values[2] : [];
@@ -194,7 +197,7 @@ describe('POST /api/assignments/bulk-move', () => {
     });
   });
 
-  it('bulk moves employees to a target area with effective dating', async () => {
+  it('adds target area to employees without unassigning existing primary area and skips already-assigned', async () => {
     const res = makeRes();
     await handler({
       method: 'POST',
@@ -210,18 +213,14 @@ describe('POST /api/assignments/bulk-move', () => {
     expect(res.body).toMatchObject({
       moved: true,
       count: 2,
+      skippedCount: 0,
       targetAreaId: 'area-sec',
       effectiveDate: '2026-09-01',
     });
 
-    // Old assignments closed
-    expect(state.assignments.find((a) => a.id === 'asgn-1').valid_to).toBe('2026-08-31');
-    expect(state.assignments.find((a) => a.id === 'asgn-2').valid_to).toBe('2026-08-31');
-
-    // Employees updated
-    expect(state.employees.find((e) => e.id === 'emp-1').area_id).toBe('area-sec');
-    expect(state.employees.find((e) => e.id === 'emp-2').area_id).toBe('area-sec');
-    expect(state.employees.find((e) => e.id === 'emp-3').area_id).toBe('area-ops');
+    // Existing primary assignments remain open (additive, never detached)
+    expect(state.assignments.find((a) => a.id === 'asgn-1').valid_to).toBeNull();
+    expect(state.assignments.find((a) => a.id === 'asgn-2').valid_to).toBeNull();
     expect(state.assignments.find((a) => a.id === 'asgn-3').valid_to).toBeNull();
     expect(state.memberships.find((m) => m.user_id === 'usr-owner').role).toBe('OWNER');
 
