@@ -50,8 +50,22 @@ jobs:
               || { echo "::error::candidate_sha is not contained in origin/development"; exit 1; }
           fi
           git fetch origin production
-          git diff --quiet origin/production "$CANDIDATE_SHA" -- db/migrations \
-            || { echo "::error::candidate changes db/migrations relative to production; read-only attestation is not authorized for that candidate."; exit 1; }
+          # Forward-only ledger: migrations already in production are immutable.
+          # Modified, deleted or renamed migration files are never attestable.
+          changed_existing="$(git diff --name-only --diff-filter=MDRTCUXB origin/production "$CANDIDATE_SHA" -- db/migrations)"
+          if [ -n "$changed_existing" ]; then
+            echo "::error::candidate modifies, deletes or renames existing migrations relative to production; read-only attestation is not authorized:"
+            printf '%s\n' "$changed_existing"
+            exit 1
+          fi
+          # Newly added migrations are attestable only once they are already applied:
+          # the read-only ledger check in the attest job requires Result: UP_TO_DATE
+          # for the candidate tree (every migration applied with a matching checksum).
+          added="$(git diff --name-only --diff-filter=A origin/production "$CANDIDATE_SHA" -- db/migrations)"
+          if [ -n "$added" ]; then
+            echo "Candidate adds migrations (must already be applied to pass the ledger check):"
+            printf '%s\n' "$added"
+          fi
           echo "candidate_sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
 
   attest:
