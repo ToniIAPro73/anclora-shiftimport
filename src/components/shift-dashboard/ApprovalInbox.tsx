@@ -24,6 +24,8 @@ export interface ApprovalInboxProps {
   areas?: Array<{ id: string; name: string }>;
   /** Reports the number of loaded pending items so the shell can show the badge. */
   onPendingCountChange?: (count: number) => void;
+  /** A decision changed server state (calendar shifts may differ): the host refreshes on close only then. */
+  onDecided?: () => void;
 }
 
 type InboxState =
@@ -33,7 +35,7 @@ type InboxState =
 
 const PAGE_SIZE = 25;
 
-export function ApprovalInbox({ mode = 'PENDING', currentEmployeeId, areas, onPendingCountChange }: ApprovalInboxProps = {}) {
+export function ApprovalInbox({ mode = 'PENDING', currentEmployeeId, areas, onPendingCountChange, onDecided }: ApprovalInboxProps = {}) {
   const { t } = useI18n();
   const timeOffEnabled = isTimeOffUiEnabled();
   const history = mode === 'HISTORY';
@@ -143,6 +145,7 @@ export function ApprovalInbox({ mode = 'PENDING', currentEmployeeId, areas, onPe
     setApprovalNotice('');
     try {
       const outcome = await approveRemoteApprovalRequest(request.id);
+      onDecided?.();
       removeFromList(request.id);
       setSelected((current) => { const next = new Set(current); next.delete(request.id); return next; });
       if (request.kind === 'TIME_OFF' && outcome && typeof outcome.materializedDays === 'number') {
@@ -192,6 +195,7 @@ export function ApprovalInbox({ mode = 'PENDING', currentEmployeeId, areas, onPe
     setRejectionError('');
     try {
       await rejectRemoteApprovalRequest(request.id, trimmedReason);
+      onDecided?.();
       removeFromList(request.id);
       setRejectingId(null);
       setRejectionReason('');
@@ -237,6 +241,7 @@ export function ApprovalInbox({ mode = 'PENDING', currentEmployeeId, areas, onPe
       const response = await bulkApproveRemoteApprovals([...selected]);
       setBulkResult(response);
       const approvedIds = new Set(response.results.filter((item) => item.ok).map((item) => item.id));
+      if (approvedIds.size > 0) onDecided?.();
       setState((current) => ({ status: current.status, requests: current.requests.filter((item) => !approvedIds.has(item.id)) }));
       setSelected(new Set());
       if (response.summary.failed > 0) void load();

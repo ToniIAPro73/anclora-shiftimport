@@ -149,7 +149,7 @@ describe('App — area context (dashboard)', () => {
     expect(options).toEqual(['Employee A']);
   });
 
-  it('2+ areas: selector with "Toda la empresa" default; filtering by area A only shows A', async () => {
+  it('2+ areas: no "Toda la empresa" option; defaults to first area and filters by selected area', async () => {
     mockedFetchResolvedSession.mockResolvedValue({ session: adminSession, needsOrgChoice: false });
     mockedListRemoteEmployees.mockResolvedValue(employees);
     mockedListRemoteAreas.mockResolvedValue([area(), area({ id: 'area-s', name: 'Sur' })]);
@@ -159,23 +159,24 @@ describe('App — area context (dashboard)', () => {
 
     await openContext();
     await waitFor(() => expect(screen.getByTestId('calendar-area-filter')).toBeTruthy());
-    // Default: whole company (null aggregates everything).
-    expect(screen.getByRole('button', { name: 'Área' }).textContent).toContain('Toda la empresa');
-
-    // Filter to area A ("Norte").
+    // Default: first active area (Norte), never "Toda la empresa".
+    expect(screen.getByRole('button', { name: 'Área' }).textContent).toContain('Norte');
     fireEvent.click(screen.getByRole('button', { name: 'Área' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Norte' }));
+    const areaOptions = screen.getAllByRole('option').map((option) => option.textContent);
+    expect(areaOptions).toEqual(['Norte', 'Sur', '(Sin áreas)']);
+    // Few options: no search box.
+    expect(screen.queryByPlaceholderText('Buscar área…')).toBeNull();
 
-    // The working employee is re-resolved inside the area, never kept from
-    // another area silently.
-    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-a', 'area-n'));
+    // Switch to Sur and verify working employee switches to emp-b.
+    fireEvent.click(screen.getByRole('option', { name: 'Sur' }));
+    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-b', 'area-s'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Empleado:' }));
     const options = screen.getAllByRole('option').map((option) => option.textContent);
-    expect(options).toEqual(['Employee A']);
+    expect(options).toEqual(['Employee B']);
   });
 
-  it('2+ areas: "Toda la empresa" aggregates the full roster again', async () => {
+  it('2+ areas: "(Sin áreas)" shows only employees without area assignments (not the whole company)', async () => {
     mockedFetchResolvedSession.mockResolvedValue({ session: adminSession, needsOrgChoice: false });
     mockedListRemoteEmployees.mockResolvedValue(employees);
     mockedListRemoteAreas.mockResolvedValue([area(), area({ id: 'area-s', name: 'Sur' })]);
@@ -184,17 +185,52 @@ describe('App — area context (dashboard)', () => {
     renderApp();
 
     await openContext();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Área' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('calendar-area-filter')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Área' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Norte' }));
-    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-a', 'area-n'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Área' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Toda la empresa' }));
+    fireEvent.click(screen.getByRole('option', { name: '(Sin áreas)' }));
+    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-c'));
+    expect(screen.getByRole('button', { name: 'Área' }).textContent).toContain('(Sin áreas)');
 
     fireEvent.click(screen.getByRole('button', { name: 'Empleado:' }));
     const options = screen.getAllByRole('option').map((option) => option.textContent);
-    expect(options).toEqual(['Employee A', 'Employee B', 'Employee C']);
+    expect(options).toEqual(['Employee C']);
+  });
+
+  it('no active areas: the area filter is not rendered', async () => {
+    mockedFetchResolvedSession.mockResolvedValue({ session: adminSession, needsOrgChoice: false });
+    mockedListRemoteEmployees.mockResolvedValue(employees);
+    mockedListRemoteAreas.mockResolvedValue([area({ active: false }), area({ id: 'area-s', name: 'Sur', active: false })]);
+    mockedLoadRemoteShifts.mockResolvedValue([]);
+
+    renderApp();
+
+    await openContext();
+    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalled());
+    expect(screen.queryByTestId('calendar-area-filter')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Área' })).toBeNull();
+  });
+
+  it('2+ areas: OWNER who is also an employee defaults to their primary area and cannot create shifts in an empty area', async () => {
+    const ownerAsEmployeeSession = { ...adminSession, role: 'OWNER' as const, employeeId: 'emp-b' };
+    mockedFetchResolvedSession.mockResolvedValue({ session: ownerAsEmployeeSession, needsOrgChoice: false });
+    mockedListRemoteEmployees.mockResolvedValue(employees);
+    mockedListRemoteAreas.mockResolvedValue([area(), area({ id: 'area-s', name: 'Sur' }), area({ id: 'area-empty', name: 'Vacía' })]);
+    mockedLoadRemoteShifts.mockResolvedValue([]);
+
+    renderApp();
+
+    await openContext();
+    await waitFor(() => expect(screen.getByTestId('calendar-area-filter')).toBeTruthy());
+    // Primary area of emp-b (Sur) is selected by default and listed first.
+    expect(screen.getByRole('button', { name: 'Área' }).textContent).toContain('Sur');
+
+    // Switch to empty area: placeholder is shown and creation is disabled even though OWNER has session.employeeId.
+    fireEvent.click(screen.getByRole('button', { name: 'Área' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Vacía' }));
+    await waitFor(() => expect(screen.getByTestId('calendar-employee-placeholder')).toBeTruthy());
+    expect(screen.queryByTestId('sidebar-add-shift')).toBeNull();
+    const firstAddBtn = document.querySelector('.month-day-add-button') as HTMLButtonElement | null;
+    expect(firstAddBtn?.disabled).toBe(true);
   });
 
   it('EMPLOYEE role: enters the shared shell without an area selector or team context', async () => {

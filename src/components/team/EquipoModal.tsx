@@ -62,6 +62,11 @@ export interface EquipoModalProps {
 /** Phones and portrait tablets (≤900px wide) and landscape phones (short screens up to 932px wide, e.g. 844×390). Same query as the compact blocks of EquipoModal.css. */
 const COMPACT_QUERY = '(max-width: 900px), (max-width: 932px) and (max-height: 480px)';
 
+/** Active area membership (employee_area_periods, primary or secondary); legacy single area as fallback. */
+const employeeAreaIdsOf = (emp: Pick<RemoteEmployee, 'areaIds' | 'areaId'>): string[] => (
+  emp.areaIds && emp.areaIds.length > 0 ? emp.areaIds : (emp.areaId ? [emp.areaId] : [])
+);
+
 export function EquipoModal({
   isOpen,
   onClose,
@@ -141,6 +146,11 @@ export function EquipoModal({
   useEffect(() => {
     setLocalAreas(areas || []);
   }, [areas]);
+  // Inactive areas are never offered as NEW assignments; an existing one stays
+  // visible only where it is already selected so it can be removed.
+  const isAssignableArea = useCallback((area: RemoteArea, selected: readonly string[] = []) => (
+    area.active || selected.includes(area.id)
+  ), []);
   const effectiveAreas = useMemo(() => {
     return Array.isArray(localAreas) && localAreas.length > 0 ? localAreas : (areas || []);
   }, [localAreas, areas]);
@@ -164,9 +174,7 @@ export function EquipoModal({
   const [editEmployeeError, setEditEmployeeError] = useState<string | null>(null);
 
   const handleOpenEditEmployee = useCallback((emp: RemoteEmployee) => {
-    const empAreas = emp.areaIds && emp.areaIds.length > 0
-      ? emp.areaIds
-      : (emp.areaId ? [emp.areaId] : []);
+    const empAreas = employeeAreaIdsOf(emp);
     setEditingEmployee(emp);
     setEditEmployeeName(emp.name);
     setEditEmployeeExternalId(emp.externalEmployeeId || '');
@@ -252,17 +260,14 @@ export function EquipoModal({
     setLoading(true);
     setError(null);
     try {
+      // Members and the access directory are independent: fetch in parallel.
+      const directoryPromise = Promise.resolve().then(() => listRemoteAccessDirectory()).catch(() => null);
       const data = await listRemoteMembers();
       setMembers(data);
-      try {
-        const directory = await listRemoteAccessDirectory();
-        setInvitations(directory.invitations);
-        setDirectoryPeople(directory.people);
-      } catch {
-        // Older fixtures/backends can still serve the legacy member list.
-        setInvitations([]);
-        setDirectoryPeople([]);
-      }
+      const directory = await directoryPromise;
+      // Older fixtures/backends can still serve the legacy member list.
+      setInvitations(directory?.invitations ?? []);
+      setDirectoryPeople(directory?.people ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('members.loadFailed'));
     } finally {
@@ -302,7 +307,14 @@ export function EquipoModal({
   }, [successMessage]);
 
   // Area handlers
+  const areaSaveSeqRef = useRef(0);
+  const areaCodeForInput = (code: string | null | undefined) => {
+    const value = (code ?? '').trim();
+    return value.toLowerCase() === 'null' ? '' : value;
+  };
+
   const handleOpenCreateArea = () => {
+    if (areaSubmitting) return;
     setEditingArea(null);
     setAreaName('');
     setAreaCode('');
@@ -312,16 +324,24 @@ export function EquipoModal({
   };
 
   const handleOpenEditArea = (area: RemoteArea) => {
+    if (areaSubmitting) return;
     setEditingArea(area);
     setAreaName(area.name);
-    setAreaCode(area.code || '');
+    setAreaCode(areaCodeForInput(area.code));
     setAreaActive(area.active);
     setError(null);
     setIsAreaModalOpen(true);
   };
 
+  const handleCloseAreaModal = () => {
+    if (areaSubmitting) return;
+    setIsAreaModalOpen(false);
+  };
+
   const handleSaveArea = async () => {
-    if (!areaName.trim()) return;
+    if (!areaName.trim() || areaSubmitting) return;
+    const seq = ++areaSaveSeqRef.current;
+    const code = areaCode.trim() ? areaCode.trim().toUpperCase() : null;
     setAreaSubmitting(true);
     setError(null);
     try {
@@ -329,24 +349,30 @@ export function EquipoModal({
         await updateRemoteArea({
           id: editingArea.id,
           name: areaName.trim(),
-          code: areaCode.trim() ? areaCode.trim().toUpperCase() : null,
+          code,
           active: areaActive,
         });
       } else {
         await createRemoteArea({
           name: areaName.trim(),
-          code: areaCode.trim() ? areaCode.trim().toUpperCase() : undefined,
+          code: code ?? undefined,
         });
       }
-      setIsAreaModalOpen(false);
-      onChanged();
-      await refreshAreas();
-      await fetchMembers();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('teamWorkspace.actionFailed'));
+      if (seq === areaSaveSeqRef.current) {
+        setError(err instanceof Error ? err.message : t('teamWorkspace.actionFailed'));
+      }
+      return;
     } finally {
-      setAreaSubmitting(false);
+      // Release the saving state as soon as the write settles (success or
+      // error); list refreshes below must never keep the form busy.
+      if (seq === areaSaveSeqRef.current) setAreaSubmitting(false);
     }
+    setIsAreaModalOpen(false);
+    setEditingArea(null);
+    onChanged();
+    void refreshAreas();
+    void fetchMembers();
   };
 
   // Last-known email per employeeId for a person with no current access —
@@ -439,11 +465,14 @@ export function EquipoModal({
     }
   }, [selectedPlannerUserId, members]);
 
-  // Tab 4: Filtered employees for bulk assignment
+  // Tab 4: bulk assignment. Membership (areaIds = active employee_area_periods,
+  // primary or secondary) drives filters, listings and counters; eligibility
+  // for the NEW assignment is separate: members of the target stay listed
+  // but cannot be selected.
   const filteredBulkEmployees = useMemo(() => {
     return employees.filter((emp) => {
+      const empAreas = employeeAreaIdsOf(emp);
       if (bulkFilterCurrentArea !== 'all') {
-        const empAreas = emp.areaIds && emp.areaIds.length > 0 ? emp.areaIds : (emp.areaId ? [emp.areaId] : []);
         if (bulkFilterCurrentArea === 'none' && empAreas.length > 0) return false;
         if (bulkFilterCurrentArea !== 'none' && !empAreas.includes(bulkFilterCurrentArea)) return false;
       }
@@ -457,23 +486,50 @@ export function EquipoModal({
     });
   }, [employees, bulkFilterCurrentArea, bulkSearch]);
 
-  const handleToggleSelectAllBulk = () => {
-    if (selectedBulkEmployeeIds.length === filteredBulkEmployees.length && filteredBulkEmployees.length > 0) {
-      setSelectedBulkEmployeeIds([]);
-    } else {
-      setSelectedBulkEmployeeIds(filteredBulkEmployees.map((e) => e.id));
+  const isBulkEligible = useCallback((emp: RemoteEmployee) => {
+    if (!bulkTargetAreaId) return false;
+    const empAreas = employeeAreaIdsOf(emp);
+    return bulkTargetAreaId === '__NONE__' ? empAreas.length > 0 : !empAreas.includes(bulkTargetAreaId);
+  }, [bulkTargetAreaId]);
+  const eligibleBulkIds = useMemo(
+    () => filteredBulkEmployees.filter(isBulkEligible).map((emp) => emp.id),
+    [filteredBulkEmployees, isBulkEligible],
+  );
+  // Only still-visible, still-eligible selections count or get applied.
+  const validBulkSelection = useMemo(() => {
+    const eligible = new Set(eligibleBulkIds);
+    return selectedBulkEmployeeIds.filter((id) => eligible.has(id));
+  }, [selectedBulkEmployeeIds, eligibleBulkIds]);
+  useEffect(() => {
+    if (validBulkSelection.length !== selectedBulkEmployeeIds.length) {
+      setSelectedBulkEmployeeIds(validBulkSelection);
     }
+  }, [validBulkSelection, selectedBulkEmployeeIds]);
+  // A new destination or effective date invalidates every previous choice.
+  const changeBulkTarget = (value: string) => {
+    setBulkTargetAreaId(value);
+    setSelectedBulkEmployeeIds([]);
+    setBulkSuccessMessage(null);
+  };
+  const changeBulkEffectiveDate = (value: string) => {
+    setBulkEffectiveDate(value);
+    setSelectedBulkEmployeeIds([]);
+  };
+  const allEligibleSelected = eligibleBulkIds.length > 0 && validBulkSelection.length === eligibleBulkIds.length;
+
+  const handleToggleSelectAllBulk = () => {
+    setSelectedBulkEmployeeIds(allEligibleSelected ? [] : eligibleBulkIds);
   };
 
   const handleApplyBulkMove = async () => {
-    if (selectedBulkEmployeeIds.length === 0 || !bulkTargetAreaId) return;
+    if (validBulkSelection.length === 0 || !bulkTargetAreaId) return;
     setBulkSubmitting(true);
     setError(null);
     setBulkSuccessMessage(null);
     try {
       const targetAreaId = bulkTargetAreaId === '__NONE__' ? null : bulkTargetAreaId;
       const res = await bulkMoveRemoteEmployeesArea({
-        employeeIds: selectedBulkEmployeeIds,
+        employeeIds: validBulkSelection,
         targetAreaId,
         effectiveDate: bulkEffectiveDate || undefined,
       });
@@ -538,10 +594,7 @@ export function EquipoModal({
   };
   // Shared by the areas table (desktop/tablet) and the area cards (≤640px).
   const areaStats = (a: { id: string }) => ({
-    empCount: employees.filter((e) => {
-      const empAreas = e.areaIds && e.areaIds.length > 0 ? e.areaIds : (e.areaId ? [e.areaId] : []);
-      return empAreas.includes(a.id);
-    }).length,
+    empCount: employees.filter((e) => employeeAreaIdsOf(e).includes(a.id)).length,
     assignedPlanners: members.filter(
       (m) =>
         m.role === 'PLANNER' &&
@@ -553,8 +606,11 @@ export function EquipoModal({
   const openAreaAssignments = (a: { id: string }) => {
     setActiveTab('assignments');
     setAssignmentSubTab('employees_to_area');
-    setBulkTargetAreaId(a.id);
+    // Shows every member of the area (primary or secondary) — listed as
+    // already assigned — plus the employees still eligible to join it.
+    changeBulkTarget(a.id);
     setBulkFilterCurrentArea('all');
+    setBulkSearch('');
   };
   const visibleRoleMembers = useMemo(() => {
     const q = rolesSearch.trim().toLowerCase();
@@ -579,18 +635,18 @@ export function EquipoModal({
     <button
       type="button"
       className="equipo-btn equipo-btn--primary"
-      disabled={selectedBulkEmployeeIds.length === 0 || !bulkTargetAreaId || bulkSubmitting}
+      disabled={validBulkSelection.length === 0 || !bulkTargetAreaId || bulkSubmitting}
       onClick={() => void handleApplyBulkMove()}
       data-testid="apply-bulk-move-button"
     >
       {bulkSubmitting
         ? t('teamWorkspace.reassigning')
-        : t(selectedBulkEmployeeIds.length === 1 ? 'teamWorkspace.applyToOne' : 'teamWorkspace.applyToMany', { count: selectedBulkEmployeeIds.length })}
+        : t(validBulkSelection.length === 1 ? 'teamWorkspace.applyToOne' : 'teamWorkspace.applyToMany', { count: validBulkSelection.length })}
     </button>
   );
-  const selectedBulkLabel = selectedBulkEmployeeIds.length === 1
+  const selectedBulkLabel = validBulkSelection.length === 1
     ? t('teamWorkspace.bulkSelectedOne')
-    : t('teamWorkspace.bulkSelectedMany', { count: selectedBulkEmployeeIds.length });
+    : t('teamWorkspace.bulkSelectedMany', { count: validBulkSelection.length });
   const openManageScope = (m: RemoteMember) => {
     const persona = personas.find((p) => p.userId === m.userId);
     if (!persona) return;
@@ -1320,6 +1376,7 @@ export function EquipoModal({
                 type="button"
                 className="equipo-btn equipo-btn--primary"
                 onClick={handleOpenCreateArea}
+                disabled={areaSubmitting}
                 data-testid="create-area-button"
               >
                 <UserPlus size={16} />
@@ -1339,6 +1396,7 @@ export function EquipoModal({
                     type="button"
                     className="equipo-btn equipo-btn--primary"
                     onClick={handleOpenCreateArea}
+                    disabled={areaSubmitting}
                     data-testid="create-first-area-button"
                   >
                     <UserPlus size={16} />
@@ -1363,7 +1421,7 @@ export function EquipoModal({
                           <div><dt>{t('teamWorkspace.thAssignedPlanners')}</dt><dd>{assignedPlanners.length > 0 ? assignedPlanners.length : t('teamWorkspace.noPlanners')}</dd></div>
                         </dl>
                         <div className="equipo-area-card__actions">
-                          <button type="button" className="equipo-btn equipo-btn--secondary" onClick={() => handleOpenEditArea(a)} data-testid={`edit-area-${a.id}`}>
+                          <button type="button" className="equipo-btn equipo-btn--secondary" onClick={() => handleOpenEditArea(a)} disabled={areaSubmitting} data-testid={`edit-area-${a.id}`}>
                             {t('teamWorkspace.edit')}
                           </button>
                           <button type="button" className="equipo-btn equipo-btn--secondary" onClick={() => openAreaAssignments(a)} data-testid={`manage-area-assignments-${a.id}`}>
@@ -1424,6 +1482,7 @@ export function EquipoModal({
                                 type="button"
                                 className="equipo-btn equipo-btn--secondary"
                                 onClick={() => handleOpenEditArea(a)}
+                                disabled={areaSubmitting}
                                 data-testid={`edit-area-${a.id}`}
                               >
                                 {t('teamWorkspace.edit')}
@@ -1496,11 +1555,11 @@ export function EquipoModal({
                       id="bulk-target-area"
                       className="equipo-modal__select"
                       value={bulkTargetAreaId}
-                      onChange={(e) => setBulkTargetAreaId(e.target.value)}
+                      onChange={(e) => changeBulkTarget(e.target.value)}
                       data-testid="bulk-target-area-select"
                     >
                       <option value="">{t('teamWorkspace.targetAreaPlaceholder')}</option>
-                      {effectiveAreas.map((a) => (
+                      {effectiveAreas.filter((a) => a.active).map((a) => (
                         <option key={a.id} value={a.id}>{a.name} {a.code ? `(${a.code})` : ''}</option>
                       ))}
                       <option value="__NONE__">{t('teamWorkspace.noAreaUnassign')}</option>
@@ -1517,7 +1576,7 @@ export function EquipoModal({
                       type="date"
                       className="equipo-modal__input"
                       value={bulkEffectiveDate}
-                      onChange={(e) => setBulkEffectiveDate(e.target.value)}
+                      onChange={(e) => changeBulkEffectiveDate(e.target.value)}
                       data-testid="bulk-effective-date-input"
                     />
                     </div>
@@ -1562,16 +1621,19 @@ export function EquipoModal({
 
                   <div className="equipo-bulk-tools__select" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span className="equipo-bulk-count" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }} data-testid="bulk-selection-count">
-                      {t('teamWorkspace.bulkSelectionCount', { selected: selectedBulkEmployeeIds.length, total: filteredBulkEmployees.length })}
+                      {bulkTargetAreaId
+                        ? t('teamWorkspace.bulkSelectionCount', { selected: validBulkSelection.length, total: eligibleBulkIds.length })
+                        : t('teamWorkspace.bulkPickTargetFirst')}
                     </span>
                     <button
                       type="button"
                       className="equipo-btn equipo-btn--secondary equipo-bulk-selectall"
                       style={{ fontSize: '0.8rem', padding: '4px 8px' }}
                       onClick={handleToggleSelectAllBulk}
+                      disabled={eligibleBulkIds.length === 0}
                       data-testid="bulk-select-all-button"
                     >
-                      {selectedBulkEmployeeIds.length === filteredBulkEmployees.length && filteredBulkEmployees.length > 0
+                      {allEligibleSelected
                         ? t('teamWorkspace.deselectAll')
                         : t('teamWorkspace.selectAll')}
                     </button>
@@ -1584,14 +1646,18 @@ export function EquipoModal({
                     {filteredBulkEmployees.length === 0 ? (
                       <li className="equipo-bulk-cards__empty">{t('teamWorkspace.bulkNoResults')}</li>
                     ) : filteredBulkEmployees.map((emp) => {
-                      const isSelected = selectedBulkEmployeeIds.includes(emp.id);
+                      const isSelected = validBulkSelection.includes(emp.id);
+                      const eligible = isBulkEligible(emp);
+                      const alreadyInTarget = Boolean(bulkTargetAreaId && bulkTargetAreaId !== '__NONE__' && employeeAreaIdsOf(emp).includes(bulkTargetAreaId));
                       const area = emp.areaId ? effectiveAreas.find((a) => a.id === emp.areaId) : null;
+                      const secondaryCount = employeeAreaIdsOf(emp).filter((id) => id !== emp.areaId).length;
                       return (
                         <li key={emp.id} className={`equipo-bulk-card${isSelected ? ' is-selected' : ''}`} data-testid={`bulk-employee-row-${emp.id}`}>
                           <label className="equipo-bulk-card__label">
                             <input
                               type="checkbox"
                               checked={isSelected}
+                              disabled={!eligible}
                               onChange={(e) => {
                                 if (e.target.checked) setSelectedBulkEmployeeIds([...selectedBulkEmployeeIds, emp.id]);
                                 else setSelectedBulkEmployeeIds(selectedBulkEmployeeIds.filter((id) => id !== emp.id));
@@ -1605,8 +1671,9 @@ export function EquipoModal({
                               <span className="equipo-bulk-card__meta">
                                 <span>{t('teamWorkspace.bulkEmployeeId')}: {emp.externalEmployeeId || '—'}</span>
                                 {area
-                                  ? <span className="equipo-badge equipo-badge--neutral equipo-bulk-card__area"><Layers size={13} aria-hidden="true" />{area.name}</span>
+                                  ? <span className="equipo-badge equipo-badge--neutral equipo-bulk-card__area"><Layers size={13} aria-hidden="true" />{area.name}{secondaryCount > 0 ? ` ${t('teamWorkspace.bulkSecondaryAreas', { count: secondaryCount })}` : ''}</span>
                                   : <span className="equipo-badge equipo-badge--neutral equipo-bulk-card__area is-empty"><Layers size={13} aria-hidden="true" />{t('teamWorkspace.bulkNoArea')}</span>}
+                                {alreadyInTarget && <span className="equipo-badge equipo-badge--neutral" data-testid={`bulk-already-in-target-${emp.id}`}>{t('teamWorkspace.bulkAlreadyInTarget')}</span>}
                               </span>
                             </span>
                             <span className={`equipo-badge equipo-badge--${emp.status}`}>{emp.status === 'active' ? t('teamWorkspace.employeeStatusActive') : t('teamWorkspace.employeeStatusPending')}</span>
@@ -1624,7 +1691,8 @@ export function EquipoModal({
                         <th style={{ width: '40px', textAlign: 'center' }}>
                           <input
                             type="checkbox"
-                            checked={filteredBulkEmployees.length > 0 && selectedBulkEmployeeIds.length === filteredBulkEmployees.length}
+                            checked={allEligibleSelected}
+                            disabled={eligibleBulkIds.length === 0}
                             onChange={handleToggleSelectAllBulk}
                           />
                         </th>
@@ -1643,8 +1711,11 @@ export function EquipoModal({
                         </tr>
                       ) : (
                         filteredBulkEmployees.map((emp) => {
-                          const isSelected = selectedBulkEmployeeIds.includes(emp.id);
+                          const isSelected = validBulkSelection.includes(emp.id);
+                          const eligible = isBulkEligible(emp);
+                          const alreadyInTarget = Boolean(bulkTargetAreaId && bulkTargetAreaId !== '__NONE__' && employeeAreaIdsOf(emp).includes(bulkTargetAreaId));
                           const area = emp.areaId ? effectiveAreas.find((a) => a.id === emp.areaId) : null;
+                          const secondaryCount = employeeAreaIdsOf(emp).filter((id) => id !== emp.areaId).length;
                           return (
                             <tr
                               key={emp.id}
@@ -1655,6 +1726,7 @@ export function EquipoModal({
                                 <input
                                   type="checkbox"
                                   checked={isSelected}
+                                  disabled={!eligible}
                                   onChange={(e) => {
                                     if (e.target.checked) {
                                       setSelectedBulkEmployeeIds([...selectedBulkEmployeeIds, emp.id]);
@@ -1669,9 +1741,14 @@ export function EquipoModal({
                               <td>{emp.externalEmployeeId || '—'}</td>
                               <td>
                                 {area ? (
-                                  <span className="equipo-badge equipo-badge--neutral">{area.name}</span>
+                                  <span className="equipo-badge equipo-badge--neutral">{area.name}{secondaryCount > 0 ? ` ${t('teamWorkspace.bulkSecondaryAreas', { count: secondaryCount })}` : ''}</span>
                                 ) : (
                                   <span style={{ color: 'var(--text-muted)' }}>{t('teamWorkspace.bulkNoArea')}</span>
+                                )}
+                                {alreadyInTarget && (
+                                  <span className="equipo-badge equipo-badge--neutral" style={{ marginLeft: '6px' }} data-testid={`bulk-already-in-target-${emp.id}`}>
+                                    {t('teamWorkspace.bulkAlreadyInTarget')}
+                                  </span>
                                 )}
                               </td>
                               <td>
@@ -1766,7 +1843,7 @@ export function EquipoModal({
                       </label>
                       {tab4ScopeType === 'AREAS' && effectiveAreas.length > 0 && (
                         <div style={{ paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '160px', overflowY: 'auto' }}>
-                          {effectiveAreas.map((a) => (
+                          {effectiveAreas.filter((a) => isAssignableArea(a, tab4ScopedAreas)).map((a) => (
                             <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', cursor: 'pointer' }}>
                               <input
                                 type="checkbox"
@@ -2223,7 +2300,7 @@ export function EquipoModal({
                   </label>
                   {newRoleScopeType === 'AREAS' && effectiveAreas.length > 0 && (
                     <div style={{ paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '140px', overflowY: 'auto' }}>
-                      {effectiveAreas.map((a) => (
+                      {effectiveAreas.filter((a) => isAssignableArea(a, newRoleScopedAreas)).map((a) => (
                         <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', cursor: 'pointer' }}>
                           <input
                             type="checkbox"
@@ -2432,7 +2509,8 @@ export function EquipoModal({
           <ModalShell
             isOpen={true}
             title={editingArea ? t('teamWorkspace.editArea') : t('teamWorkspace.newArea')}
-            onClose={() => setIsAreaModalOpen(false)}
+            onClose={handleCloseAreaModal}
+            blocking={areaSubmitting}
             closeAriaLabel={t('teamWorkspace.close')}
             maxWidth="480px"
           >
@@ -2487,11 +2565,13 @@ export function EquipoModal({
                 </label>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
+              <div className="equipo-modal__sticky-actions" data-testid="area-modal-actions">
                 <button
                   type="button"
                   className="equipo-btn equipo-btn--secondary"
-                  onClick={() => setIsAreaModalOpen(false)}
+                  onClick={handleCloseAreaModal}
+                  disabled={areaSubmitting}
+                  data-testid="cancel-area-button"
                 >
                   {t('teamWorkspace.cancel')}
                 </button>
@@ -2516,6 +2596,7 @@ export function EquipoModal({
             onClose={() => setEditingEmployee(null)}
             title={t('teamWorkspace.editFileTitle', { name: editingEmployee.name })}
             closeAriaLabel={t('teamWorkspace.close')}
+            fitViewport
             maxWidth="480px"
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '8px 0' }} data-testid="edit-employee-modal">
@@ -2575,7 +2656,7 @@ export function EquipoModal({
                       borderRadius: '8px',
                     }}
                   >
-                    {areas.map((a) => {
+                    {areas.filter((a) => isAssignableArea(a, editEmployeeAreaIds)).map((a) => {
                       const checked = editEmployeeAreaIds.includes(a.id);
                       const isPrimary = checked && (editEmployeePrimaryAreaId === a.id || (editEmployeeAreaIds.length === 1 && editEmployeeAreaIds[0] === a.id));
                       return (
@@ -2599,7 +2680,7 @@ export function EquipoModal({
                               }}
                               data-testid={`edit-employee-area-checkbox-${a.id}`}
                             />
-                            <span>{a.name}</span>
+                            <span>{a.name}{!a.active ? ` (${t('teamWorkspace.areaStatusInactive')})` : ''}</span>
                           </label>
                           {checked && editEmployeeAreaIds.length > 1 && (
                             <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.78rem', color: isPrimary ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer' }}>
@@ -2637,7 +2718,7 @@ export function EquipoModal({
                 </select>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+              <div className="equipo-modal__sticky-actions" data-testid="edit-employee-actions">
                 <button
                   type="button"
                   className="equipo-btn equipo-btn--secondary"

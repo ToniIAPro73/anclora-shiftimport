@@ -74,11 +74,25 @@ describe('ApprovalInbox', () => {
 
   it('approves a request and removes it after the server confirms', async () => {
     mockedList.mockResolvedValue(page([request]));
-    renderInbox();
+    const onDecided = vi.fn();
+    renderInbox(undefined, { onDecided });
     await waitFor(() => expect(screen.getByText('Ana López')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
     await waitFor(() => expect(mockedApprove).toHaveBeenCalledWith('approval-1'));
     await waitFor(() => expect(screen.getByTestId('approval-inbox-empty')).toBeTruthy());
+    // The host refreshes the calendar on close only after a real decision.
+    expect(onDecided).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report a decision when approval fails (no calendar reload on close)', async () => {
+    mockedList.mockResolvedValue(page([request]));
+    mockedApprove.mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409, details: {} }));
+    const onDecided = vi.fn();
+    renderInbox(undefined, { onDecided });
+    await waitFor(() => expect(screen.getByText('Ana López')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    expect(onDecided).not.toHaveBeenCalled();
   });
 
   it('refreshes and explains a 409 conflict instead of hiding the request optimistically', async () => {

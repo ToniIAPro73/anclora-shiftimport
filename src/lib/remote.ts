@@ -1254,9 +1254,15 @@ export interface RemoteArea {
   createdAt: string;
 }
 
+/** Null identifier codes (including a legacy literal "null") are empty. */
+function normalizeRemoteArea(area: RemoteArea): RemoteArea {
+  const code = typeof area.code === 'string' ? area.code.trim() : '';
+  return { ...area, code: code && code.toLowerCase() !== 'null' ? code : null };
+}
+
 export async function listRemoteAreas(): Promise<RemoteArea[]> {
   const payload = await apiFetch<{ areas: RemoteArea[] }>('/api/areas');
-  return payload.areas;
+  return Array.isArray(payload.areas) ? payload.areas.map(normalizeRemoteArea) : payload.areas;
 }
 
 export async function createRemoteArea(input: { name: string; code?: string }): Promise<RemoteArea> {
@@ -1282,7 +1288,7 @@ export async function updateRemoteArea(input: {
     method: 'PATCH',
     body: JSON.stringify(input),
   });
-  return payload.area;
+  return payload.area ? normalizeRemoteArea(payload.area) : payload.area;
 }
 
 export async function listRemoteAreaResponsibles(areaId: string): Promise<RemoteAreaResponsible[]> {

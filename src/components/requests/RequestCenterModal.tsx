@@ -21,6 +21,8 @@ interface RequestCenterModalProps {
   areas?: Array<{ id: string; name: string }>;
   pendingCount?: number;
   onPendingCountChange?: (count: number) => void;
+  /** Any decision taken in the team inboxes (approve/reject/bulk). */
+  onChanged?: () => void;
   /** The existing own-requests surface (RequestStatus), reused as is so the EMPLOYEE portal and this tab never diverge. */
   mine?: ReactNode;
 }
@@ -32,7 +34,7 @@ interface RequestCenterModalProps {
  * Hiding tabs is presentation only — every list and decision is authorised again by the server.
  */
 export function RequestCenterModal({
-  isOpen, onClose, initialTab, canManage, hasEmployee, currentEmployeeId, currentUserId, areas, pendingCount = 0, onPendingCountChange, mine,
+  isOpen, onClose, initialTab, canManage, hasEmployee, currentEmployeeId, currentUserId, areas, pendingCount = 0, onPendingCountChange, onChanged, mine,
 }: RequestCenterModalProps) {
   const { t } = useI18n();
   const tabs = useMemo<Array<SegmentedTab<RequestCenterTab>>>(() => {
@@ -87,10 +89,10 @@ export function RequestCenterModal({
           data-tab={active}
         >
           {active === 'pending' && (
-            <ApprovalInbox mode="PENDING" currentEmployeeId={currentEmployeeId} currentUserId={currentUserId} areas={areas} onPendingCountChange={onPendingCountChange} />
+            <ApprovalInbox mode="PENDING" currentEmployeeId={currentEmployeeId} currentUserId={currentUserId} areas={areas} onPendingCountChange={onPendingCountChange} onDecided={onChanged} />
           )}
           {active === 'history' && (
-            <ApprovalInbox mode="HISTORY" currentEmployeeId={currentEmployeeId} currentUserId={currentUserId} areas={areas} />
+            <ApprovalInbox mode="HISTORY" currentEmployeeId={currentEmployeeId} currentUserId={currentUserId} areas={areas} onDecided={onChanged} />
           )}
           {active === 'mine' && mine}
         </div>

@@ -64,7 +64,6 @@ export function CalendarToolbar({
     <div className="calendar-toolbar" data-testid="calendar-toolbar">
       <div className="calendar-toolbar__heading">
         <p className="calendar-toolbar__eyebrow">{t('shell.calendar')}</p>
-        <h1 className="calendar-toolbar__title">{monthNames[month]} {year}</h1>
       </div>
       <div className="calendar-toolbar__controls">
         {areaControl}

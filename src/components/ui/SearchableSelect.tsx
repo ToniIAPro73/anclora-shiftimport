@@ -21,6 +21,8 @@ interface SearchableSelectProps {
   ariaLabel?: string;
   style?: React.CSSProperties;
   disabled?: boolean;
+  /** Hide the search box (short lists); keyboard navigation stays on the list. */
+  searchable?: boolean;
 }
 
 /**
@@ -41,12 +43,14 @@ export const SearchableSelect = ({
   ariaLabel,
   style,
   disabled,
+  searchable = true,
 }: SearchableSelectProps) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightIndex, setHighlightIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuPosition, setMenuPosition] = useState<React.CSSProperties>({});
@@ -112,7 +116,8 @@ export const SearchableSelect = ({
     // pushes the menu off screen. There the list opens first; the search box is still one tap away.
     const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
     if (!touch) {
-      searchRef.current?.focus();
+      if (searchable) searchRef.current?.focus();
+      else listRef.current?.focus();
     }
     const frame = window.requestAnimationFrame?.(() => updateMenuPosition());
     return () => { if (frame !== undefined) window.cancelAnimationFrame?.(frame); };
@@ -165,7 +170,7 @@ export const SearchableSelect = ({
     triggerRef.current?.focus();
   };
 
-  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setHighlightIndex((current) => Math.min(current + 1, filtered.length - 1));
@@ -209,7 +214,7 @@ export const SearchableSelect = ({
           className="modal-select-menu"
           style={{ ...menuPosition, zIndex: 1100, padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 4px' }}>
+          {searchable && <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 4px' }}>
             <Search size={14} style={{ flexShrink: 0, opacity: 0.6 }} />
             <input
               ref={searchRef}
@@ -225,10 +230,14 @@ export const SearchableSelect = ({
               placeholder={searchPlaceholder}
               style={{ padding: '6px 8px', fontSize: '0.85rem' }}
             />
-          </div>
+          </div>}
           <ul
+            ref={listRef}
             id="searchable-select-listbox"
             role="listbox"
+            tabIndex={searchable ? undefined : -1}
+            onKeyDown={searchable ? undefined : handleSearchKeyDown}
+            aria-activedescendant={!searchable && filtered[highlightIndex] ? `searchable-select-option-${filtered[highlightIndex].value}` : undefined}
             style={{ listStyle: 'none', margin: 0, padding: 0, overflowY: 'auto', flex: '1 1 auto', minHeight: 0 }}
           >
             {filtered.length === 0 ? (

@@ -103,6 +103,7 @@ function renderModal(
   currentUserId = 'usr-owner',
   areas: RemoteArea[] = areasFixture,
   initialEmployeeId: string | null = null,
+  employees: RemoteEmployee[] = employeesFixture,
 ) {
   const onChanged = vi.fn();
   const onClose = vi.fn();
@@ -112,7 +113,7 @@ function renderModal(
       <EquipoModal
         isOpen
         onClose={onClose}
-        employees={employeesFixture}
+        employees={employees}
         areas={areas}
         currentUserId={currentUserId}
         currentUserRole={role}
@@ -745,6 +746,49 @@ describe('EquipoModal — Tab 3: ÁREAS', () => {
     });
   });
 
+  it('reactivates an inactive area with a null code: blocks close/other edits while saving and releases state on success and error', async () => {
+    mockedListRemoteMembers.mockResolvedValue(membersFixture);
+    const inactive: RemoteArea[] = [
+      { id: 'area-ops', name: 'Operaciones', code: null, active: false, createdAt: '2026-01-01' },
+      { id: 'area-sec', name: 'Seguridad', code: 'SEC', active: true, createdAt: '2026-01-01' },
+    ];
+    mockedListRemoteAreas.mockResolvedValue(inactive);
+    let resolveSave: (area: RemoteArea) => void = () => {};
+    mockedUpdateRemoteArea.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve; }));
+
+    renderModal('OWNER', 'usr-owner', inactive);
+    await waitFor(() => expect(mockedListRemoteAreas).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('tab-areas'));
+    fireEvent.click(await screen.findByTestId('edit-area-area-ops'));
+    expect((screen.getByTestId('area-code-input') as HTMLInputElement).value).toBe('');
+
+    fireEvent.click(screen.getByTestId('area-active-checkbox'));
+    fireEvent.click(screen.getByTestId('save-area-button'));
+    expect(mockedUpdateRemoteArea).toHaveBeenCalledWith({ id: 'area-ops', name: 'Operaciones', code: null, active: true });
+
+    // While saving: no close, no cancel, no other edit.
+    expect(screen.getByTestId('save-area-button')).toHaveTextContent('Guardando');
+    expect(screen.getByTestId('cancel-area-button')).toBeDisabled();
+    expect(screen.getByTestId('edit-area-area-sec')).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByTestId('area-modal')).toBeInTheDocument();
+
+    resolveSave({ id: 'area-ops', name: 'Operaciones', code: null, active: true, createdAt: '2026-01-01' });
+    await waitFor(() => expect(screen.queryByTestId('area-modal')).not.toBeInTheDocument());
+
+    // A different form never inherits the saving state.
+    fireEvent.click(screen.getByTestId('edit-area-area-sec'));
+    expect(screen.getByTestId('save-area-button')).toHaveTextContent('Guardar');
+    expect(screen.getByTestId('save-area-button')).not.toHaveTextContent('Guardando');
+
+    // Error path also releases the saving state and keeps the modal open.
+    mockedUpdateRemoteArea.mockRejectedValueOnce(new Error('Conflicto'));
+    fireEvent.click(screen.getByTestId('save-area-button'));
+    await waitFor(() => expect(screen.getByTestId('area-modal')).toHaveTextContent('Conflicto'));
+    expect(screen.getByTestId('save-area-button')).not.toHaveTextContent('Guardando');
+    expect(screen.getByTestId('cancel-area-button')).not.toBeDisabled();
+  });
+
   it('switches to assignments tab when clicking manage assignments on an area', async () => {
     mockedListRemoteMembers.mockResolvedValue(membersFixture);
 
@@ -773,6 +817,46 @@ describe('EquipoModal — Tab 4: ASIGNACIONES & Bulk Operations', () => {
     expect(searchInput).toHaveValue('abc');
     expect(document.activeElement).toBe(searchInput);
     expect(screen.getByRole('button', { name: 'Cerrar' })).not.toHaveFocus();
+  });
+
+  it('manage area lists every member (primary or secondary) as already assigned and only lets eligible employees be selected', async () => {
+    mockedListRemoteMembers.mockResolvedValue(membersFixture);
+    const multi: RemoteEmployee[] = [
+      { id: 'emp-bob', organizationId: 'org-1', externalEmployeeId: 'B1', name: 'Bob', userId: null, areaId: 'area-ops', areaIds: ['area-ops', 'area-sec'], status: 'active' },
+      { id: 'emp-dave', organizationId: 'org-1', externalEmployeeId: 'D1', name: 'Dave', userId: null, areaId: 'area-sec', areaIds: ['area-sec'], status: 'active' },
+      { id: 'emp-eve', organizationId: 'org-1', externalEmployeeId: 'E1', name: 'Eve', userId: null, areaId: null, areaIds: [], status: 'active' },
+    ];
+    renderModal('OWNER', 'usr-owner', areasFixture, null, multi);
+    await waitFor(() => expect(mockedListRemoteMembers).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByTestId('tab-areas'));
+    // Counter uses membership: Bob (secondary) + Dave (primary) belong to Seguridad.
+    expect(screen.getByTestId('area-row-area-sec')).toHaveTextContent('2 empleados');
+    fireEvent.click(screen.getByTestId('manage-area-assignments-area-sec'));
+
+    // Both members are listed, flagged as already assigned and not selectable.
+    expect(screen.getByTestId('bulk-already-in-target-emp-bob')).toBeInTheDocument();
+    expect(screen.getByTestId('bulk-already-in-target-emp-dave')).toBeInTheDocument();
+    expect(screen.getByTestId('select-emp-emp-bob')).toBeDisabled();
+    expect(screen.getByTestId('select-emp-emp-dave')).toBeDisabled();
+    expect(screen.getByTestId('select-emp-emp-eve')).toBeEnabled();
+    expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('0 de 1 seleccionados');
+
+    // A selection never survives a destination or effective-date change.
+    fireEvent.click(screen.getByTestId('select-emp-emp-eve'));
+    expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('1 de 1 seleccionados');
+    fireEvent.change(screen.getByTestId('bulk-effective-date-input'), { target: { value: '2026-12-01' } });
+    expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('0 de 1 seleccionados');
+    fireEvent.click(screen.getByTestId('select-emp-emp-eve'));
+    fireEvent.change(screen.getByTestId('bulk-target-area-select'), { target: { value: 'area-ops' } });
+    expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('0 de 2 seleccionados');
+    expect(screen.getByTestId('apply-bulk-move-button')).toBeDisabled();
+
+    // Filtering away a selected employee drops it (never "1 de 0").
+    fireEvent.click(screen.getByTestId('select-emp-emp-eve'));
+    fireEvent.change(screen.getByTestId('bulk-filter-current-area'), { target: { value: 'area-sec' } });
+    expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('0 de 1 seleccionados');
+    expect(screen.getByTestId('apply-bulk-move-button')).toBeDisabled();
   });
 
   it('allows bulk moving employees to an area with effective date', async () => {
@@ -805,8 +889,8 @@ describe('EquipoModal — Tab 4: ASIGNACIONES & Bulk Operations', () => {
     fireEvent.click(checkbox);
     expect(checkbox).toBeChecked();
 
-    // Verify counter
-    expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('1 de 2 seleccionados');
+    // Verify counter (emp-dave already belongs to area-sec and is not offered)
+    expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('1 de 1 seleccionados');
 
     // Click Apply button
     const applyButton = screen.getByTestId('apply-bulk-move-button');

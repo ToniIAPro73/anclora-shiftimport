@@ -190,6 +190,11 @@ function describeShift(shift: Shift, locale: 'es' | 'en', t: (key: string) => st
   return `${origin} ${type} ${shift.startTime}-${shift.endTime} ${on} ${shift.date}`;
 }
 
+/** Calendar area filter sentinel: only employees with no area assignment (not "whole company"). */
+const NO_AREA_FILTER = '__NO_AREA__';
+/** Short area lists open without a search box. */
+const AREA_SEARCH_MIN_OPTIONS = 7;
+
 function App() {
   const { locale, t, tl } = useI18n();
   const legalPath = typeof window !== 'undefined' ? window.location.pathname.replace(/^\/+/, '') : '';
@@ -210,6 +215,20 @@ function App() {
   // on an indeterminate state is what produces partial-auth flashes.
   const [authResolved, setAuthResolved] = useState(false);
   const [calendarBootstrapLoading, setCalendarBootstrapLoading] = useState(false);
+  // Non-critical calendar data (schedule versions, approvals badge,
+  // annotations, reconciliation, annual targets) waits until the hydrated area
+  // context and the month's shifts are on screen: requesting it earlier
+  // competed with the critical path and, with an unresolved area, fetched
+  // unscoped data that was immediately requested again.
+  // Employee whose shifts are being fetched after a selection change: the
+  // non-critical loaders wait for them instead of firing once for the new
+  // employee and again when the shifts (calendarDataVersion) arrive.
+  const [pendingShiftEmployeeId, setPendingShiftEmployeeId] = useState<string | null>(null);
+  const calendarReady = authResolved && !calendarBootstrapLoading;
+  const employeeCalendarReady = calendarReady && !pendingShiftEmployeeId;
+  // Single fetch of the area's schedule versions, shared by the editable-dates
+  // effect and the draft overlay (both used to request /api/schedules).
+  const [scheduleVersions, setScheduleVersions] = useState<Awaited<ReturnType<typeof listRemoteScheduleVersions>> | null>(null);
   // React.StrictMode replays mount effects in development. Share the first
   // bootstrap so a multi-organization account does not resolve its session
   // twice before the shell starts organization-scoped hydration.
@@ -241,6 +260,20 @@ function App() {
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
   const [editableScheduleDates, setEditableScheduleDates] = useState<Set<string>>(() => new Set());
   const selectedAreaIdRef = useRef<string | null>(null);
+  // Last shift load per (employee, area): the working-employee effect re-runs
+  // on every roster identity change and right after hydration/explicit
+  // selection, which used to re-request the same month twice.
+  const requestCenterChangedRef = useRef(false);
+  const lastShiftLoadRef = useRef<{ key: string; at: number } | null>(null);
+  const markShiftLoad = useCallback((employeeId: string | null | undefined, areaId: string | null | undefined) => {
+    lastShiftLoadRef.current = { key: `${employeeId ?? ''}|${areaId ?? ''}`, at: Date.now() };
+  }, []);
+  // The working-employee effect only (re)loads when the (employee, area) pair
+  // changes; explicit refreshes (save, import, refresh button, hydration)
+  // always load and re-mark the pair.
+  const isRecentShiftLoad = useCallback((employeeId: string | null | undefined, areaId: string | null | undefined) => (
+    lastShiftLoadRef.current?.key === `${employeeId ?? ''}|${areaId ?? ''}`
+  ), []);
   useEffect(() => {
     selectedAreaIdRef.current = selectedAreaId;
   }, [selectedAreaId]);
@@ -377,23 +410,36 @@ function App() {
         : (employee.areaId ? [employee.areaId] : [])
     );
     const activeAreas = orgAreas.filter((area) => area.active);
-    const selfEmp = nextSession.role === 'EMPLOYEE'
+    const selfEmp = nextSession.employeeId
       ? orgEmployees.find((employee) => employee.id === nextSession.employeeId) ?? null
       : null;
     const selfAreas = selfEmp
       ? activeAreas.filter((area) => getEmployeeAreaIds(selfEmp).includes(area.id))
       : [];
+    const primarySelfAreaId = selfEmp?.areaId && activeAreas.some((area) => area.id === selfEmp.areaId)
+      ? selfEmp.areaId
+      : null;
     const effectiveAreaId = nextSession.role === 'EMPLOYEE'
       ? (selfAreas.length >= 2
         ? (selectedAreaIdRef.current && selfAreas.some((area) => area.id === selectedAreaIdRef.current)
           ? selectedAreaIdRef.current
-          : (selfEmp?.areaId && selfAreas.some((area) => area.id === selfEmp.areaId) ? selfEmp.areaId : selfAreas[0].id))
+          : (primarySelfAreaId ?? selfAreas[0].id))
         : (selfAreas[0]?.id ?? null))
       : (activeAreas.length === 1
         ? activeAreas[0].id
-        : (selectedAreaIdRef.current && activeAreas.some((area) => area.id === selectedAreaIdRef.current)
-          ? selectedAreaIdRef.current
+        : (activeAreas.length >= 2
+          ? (selectedAreaIdRef.current === NO_AREA_FILTER
+            ? null
+            : (selectedAreaIdRef.current && activeAreas.some((area) => area.id === selectedAreaIdRef.current)
+              ? selectedAreaIdRef.current
+              : (primarySelfAreaId ?? activeAreas[0].id)))
           : null));
+    const hydrateNoAreaFilter = nextSession.role !== 'EMPLOYEE'
+      && activeAreas.length >= 2
+      && selectedAreaIdRef.current === NO_AREA_FILTER;
+    if (effectiveAreaId && nextSession.role !== 'EMPLOYEE') {
+      setSelectedAreaId(effectiveAreaId);
+    }
     const operationalEmployees = orgEmployees.filter((employee) => {
       const empAreas = getEmployeeAreaIds(employee);
       if (empAreas.length === 0) return true;
@@ -402,7 +448,9 @@ function App() {
         return !area || area.active;
       });
     });
-    const areaEmployees = nextSession.role === 'EMPLOYEE' || effectiveAreaId === null
+    const areaEmployees = hydrateNoAreaFilter
+      ? operationalEmployees.filter((employee) => getEmployeeAreaIds(employee).length === 0)
+      : nextSession.role === 'EMPLOYEE' || effectiveAreaId === null
       ? operationalEmployees
       : operationalEmployees.filter((employee) => getEmployeeAreaIds(employee).includes(effectiveAreaId));
     const activeIds = new Set(areaEmployees.filter((employee) => employee.status === 'active').map((employee) => employee.id));
@@ -427,6 +475,7 @@ function App() {
     // not keep navigation and team management behind the slower calendar API.
     setCalendarBootstrapLoading(true);
     setAuthResolved(true);
+    markShiftLoad(initialEmployeeId, effectiveAreaId);
     const remoteShifts = effectiveAreaId
       ? await loadRemoteShifts(initialEmployeeId, effectiveAreaId)
       : await loadRemoteShifts(initialEmployeeId);
@@ -440,7 +489,7 @@ function App() {
     if (!formatProfileMigrationState && loadFormatProfiles().length > 0) {
       setFormatProfileMigrationOpen(true);
     }
-  }, []);
+  }, [markShiftLoad]);
 
   useEffect(() => {
     let cancelled = false;
@@ -673,14 +722,22 @@ function App() {
       ? employee.areaIds
       : (employee.areaId ? [employee.areaId] : [])
   ), []);
-  const selfEmployee = session?.role === 'EMPLOYEE'
+  const linkedSelfEmployee = session?.employeeId
     ? employees.find((employee) => employee.id === session.employeeId) ?? null
     : null;
+  const selfEmployee = session?.role === 'EMPLOYEE' ? linkedSelfEmployee : null;
+  const orderedActiveAreas = useMemo(() => {
+    const primaryId = linkedSelfEmployee?.areaId ?? null;
+    if (!primaryId) return activeAreas;
+    const primary = activeAreas.find((area) => area.id === primaryId);
+    if (!primary) return activeAreas;
+    return [primary, ...activeAreas.filter((area) => area.id !== primaryId)];
+  }, [activeAreas, linkedSelfEmployee]);
   const selfEmployeeAreas = useMemo(() => {
     if (!selfEmployee) return [];
     const empAreaIds = getEmpAreaIds(selfEmployee);
-    return activeAreas.filter((area) => empAreaIds.includes(area.id));
-  }, [selfEmployee, activeAreas, getEmpAreaIds]);
+    return orderedActiveAreas.filter((area) => empAreaIds.includes(area.id));
+  }, [selfEmployee, orderedActiveAreas, getEmpAreaIds]);
   const plannerScopedAreaId = session?.role === 'PLANNER'
     ? session.memberships.find((membership) => membership.organizationId === session.organizationId)?.scopedAreaId ?? null
     : null;
@@ -694,9 +751,20 @@ function App() {
       : (selfEmployeeAreas[0]?.id ?? null))
     : (session?.role === 'PLANNER' && plannerScopedAreaId && activeAreas.some((area) => area.id === plannerScopedAreaId)
       ? plannerScopedAreaId
-    : (activeAreas.length === 1
-      ? activeAreas[0].id
-      : (selectedAreaId && activeAreas.some((area) => area.id === selectedAreaId) ? selectedAreaId : null)));
+    : (orderedActiveAreas.length === 1
+      ? orderedActiveAreas[0].id
+      : (orderedActiveAreas.length >= 2
+        ? (selectedAreaId === NO_AREA_FILTER
+          ? null
+          : (selectedAreaId && orderedActiveAreas.some((area) => area.id === selectedAreaId)
+            ? selectedAreaId
+            : orderedActiveAreas[0].id))
+        : null)));
+  // "(Sin áreas)": OWNER/ADMIN-only view of employees without any area assignment.
+  const noAreaFilterActive = Boolean(session)
+    && (session?.role === 'OWNER' || session?.role === 'ADMIN')
+    && orderedActiveAreas.length >= 2
+    && selectedAreaId === NO_AREA_FILTER;
   // Roster offered in the team-bar selector (ADMIN): narrowed to the area
   // when one is in context; the full org roster otherwise.
   const visibleEmployees = useMemo(
@@ -709,11 +777,14 @@ function App() {
           return !area || area.active;
         });
       });
+      if (noAreaFilterActive) {
+        return operationalEmployees.filter((employee) => getEmpAreaIds(employee).length === 0);
+      }
       return session && session.role !== 'EMPLOYEE' && effectiveAreaId !== null
         ? operationalEmployees.filter((employee) => getEmpAreaIds(employee).includes(effectiveAreaId))
         : operationalEmployees;
     },
-    [session, effectiveAreaId, employees, areas, getEmpAreaIds],
+    [session, effectiveAreaId, noAreaFilterActive, employees, areas, getEmpAreaIds],
   );
   const activeVisibleEmployees = useMemo(
     () => visibleEmployees.filter((employee) => employee.status === 'active'),
@@ -725,15 +796,19 @@ function App() {
       return;
     }
     setSelectedEmployeeId(employeeId);
+    markShiftLoad(employeeId, effectiveAreaId);
+    setPendingShiftEmployeeId(employeeId);
     try {
       setShifts(effectiveAreaId ? await loadRemoteShifts(employeeId, effectiveAreaId) : await loadRemoteShifts(employeeId));
     } catch (error) {
       console.error('Failed to load employee shifts', error);
+    } finally {
+      setPendingShiftEmployeeId((current) => (current === employeeId ? null : current));
     }
-  }, [isImporting, effectiveAreaId]);
+  }, [isImporting, effectiveAreaId, markShiftLoad]);
 
   useEffect(() => {
-    if (selectedAreaId && !activeAreas.some((area) => area.id === selectedAreaId)) {
+    if (selectedAreaId && selectedAreaId !== NO_AREA_FILTER && !activeAreas.some((area) => area.id === selectedAreaId)) {
       setSelectedAreaId(null);
     }
   }, [activeAreas, selectedAreaId]);
@@ -743,9 +818,11 @@ function App() {
       setEditableScheduleDates(new Set());
       return undefined;
     }
+    if (!calendarReady) return undefined;
     let cancelled = false;
     void listRemoteScheduleVersions(effectiveAreaId).then((versions) => {
       if (cancelled) return;
+      setScheduleVersions(versions);
       const dates = new Set<string>();
       for (const version of versions) {
         if (version.status !== 'DRAFT') continue;
@@ -755,10 +832,10 @@ function App() {
       }
       setEditableScheduleDates(dates);
     }).catch(() => {
-      if (!cancelled) setEditableScheduleDates(new Set());
+      if (!cancelled) { setEditableScheduleDates(new Set()); setScheduleVersions([]); }
     });
     return () => { cancelled = true; };
-  }, [effectiveAreaId, needsOrgChoice, session]);
+  }, [effectiveAreaId, needsOrgChoice, session, calendarReady]);
 
   // Keep the working employee consistent with the area context: when the
   // area changes (or an area is deactivated), a selected employee outside
@@ -767,7 +844,8 @@ function App() {
   useEffect(() => {
     if (!session) return;
     if (session.role === 'EMPLOYEE') {
-      if (session.employeeId) {
+      if (session.employeeId && !isRecentShiftLoad(session.employeeId, effectiveAreaId)) {
+        markShiftLoad(session.employeeId, effectiveAreaId);
         (effectiveAreaId ? loadRemoteShifts(session.employeeId, effectiveAreaId) : loadRemoteShifts(session.employeeId))
           .then(setShifts)
           .catch((error) => console.error('Failed to load employee shifts', error));
@@ -776,6 +854,8 @@ function App() {
     }
     const candidates = visibleEmployees.filter((employee) => employee.status === 'active');
     if (selectedEmployeeId && candidates.some((employee) => employee.id === selectedEmployeeId)) {
+      if (isRecentShiftLoad(selectedEmployeeId, effectiveAreaId)) return;
+      markShiftLoad(selectedEmployeeId, effectiveAreaId);
       (effectiveAreaId ? loadRemoteShifts(selectedEmployeeId, effectiveAreaId) : loadRemoteShifts(selectedEmployeeId))
         .then(setShifts)
         .catch((error) => console.error('Failed to load employee shifts', error));
@@ -788,13 +868,16 @@ function App() {
     }
     setSelectedEmployeeId(next);
     if (next) {
+      markShiftLoad(next, effectiveAreaId);
+      setPendingShiftEmployeeId(next);
       (effectiveAreaId ? loadRemoteShifts(next, effectiveAreaId) : loadRemoteShifts(next))
         .then(setShifts)
-        .catch((error) => console.error('Failed to load employee shifts', error));
+        .catch((error) => console.error('Failed to load employee shifts', error))
+        .finally(() => setPendingShiftEmployeeId((current) => (current === next ? null : current)));
     } else {
       setShifts([]);
     }
-  }, [session, visibleEmployees, selectedEmployeeId, effectiveAreaId]);
+  }, [session, visibleEmployees, selectedEmployeeId, effectiveAreaId, isRecentShiftLoad, markShiftLoad]);
 
   /** Persist changes through the right backend: remote when authenticated,
    * localStorage for guests. */
@@ -851,7 +934,7 @@ function App() {
   // Annual working-time targets are configured per employee AND per year and
   // only exist for backend sessions (local-first guests have no contract).
   const activeEmployeeId = session
-    ? (selectedEmployeeId ?? session.employeeId ?? null)
+    ? (session.role === 'EMPLOYEE' ? (session.employeeId ?? null) : (selectedEmployeeId ?? null))
     : null;
   // Planning DRAFT rows of the visible month for the working employee: read-only, never published shifts.
   const [draftShifts, setDraftShifts] = useState<Shift[]>([]);
@@ -860,12 +943,13 @@ function App() {
       setDraftShifts([]);
       return undefined;
     }
+    if (!scheduleVersions || !employeeCalendarReady) return undefined;
     let cancelled = false;
     const firstDay = monthDays[0];
     const lastDay = monthDays[monthDays.length - 1];
     void (async () => {
       try {
-        const versions = (await listRemoteScheduleVersions(effectiveAreaId))
+        const versions = scheduleVersions
           .filter((version) => version.status === 'DRAFT' && version.periodEnd >= firstDay && version.periodStart <= lastDay);
         const snapshots = await Promise.all(versions.map((version) => loadRemoteScheduleSnapshot(version.scheduleId, version.id)));
         if (cancelled) return;
@@ -895,7 +979,7 @@ function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [session, needsOrgChoice, activeEmployeeId, effectiveAreaId, monthDays, shifts, editableScheduleDates]);
+  }, [session, needsOrgChoice, activeEmployeeId, monthDays, shifts, scheduleVersions, employeeCalendarReady]);
   // A draft that equals a shift already in the calendar is not shown twice.
   const calendarShifts = useMemo(() => {
     const key = (shift: Shift) => `${shift.date}|${shift.shiftType ?? ''}|${shift.startTime}|${shift.endTime}`;
@@ -917,7 +1001,14 @@ function App() {
   const [reconciliationFailed, setReconciliationFailed] = useState(false);
   const [reconciliationAttempt, setReconciliationAttempt] = useState(0);
   const [calendarDataVersion, setCalendarDataVersion] = useState(0);
-  useEffect(() => { setCalendarDataVersion((value) => value + 1); }, [shifts]);
+  // Bumped during render (React's "adjust state on change" pattern), not in an
+  // effect: the dependent loaders then see the new shifts and the new version
+  // in the same commit instead of firing twice (once per commit).
+  const [versionedShifts, setVersionedShifts] = useState(shifts);
+  if (versionedShifts !== shifts) {
+    setVersionedShifts(shifts);
+    setCalendarDataVersion((value) => value + 1);
+  }
   // DCF incidences and observations of the visible month (backend sessions only).
   const [annotations, setAnnotations] = useState<DayAnnotation[]>([]);
   const [annotationsVersion, setAnnotationsVersion] = useState(0);
@@ -929,13 +1020,14 @@ function App() {
       setAnnotations([]);
       return undefined;
     }
+    if (!employeeCalendarReady) return undefined;
     const first = monthDays[0];
     const last = monthDays[monthDays.length - 1];
     loadCalendarAnnotations(activeEmployeeId, first, last)
       .then((items) => { if (!cancelled) setAnnotations(items); })
       .catch(() => { if (!cancelled) setAnnotations([]); });
     return () => { cancelled = true; };
-  }, [session, activeEmployeeId, needsOrgChoice, monthDays, annotationsVersion, calendarDataVersion]);
+  }, [session, activeEmployeeId, needsOrgChoice, monthDays, annotationsVersion, calendarDataVersion, employeeCalendarReady]);
 
   useEffect(() => {
     let cancelled = false;
@@ -943,6 +1035,7 @@ function App() {
       setReconciliation(null);
       return undefined;
     }
+    if (!employeeCalendarReady) return undefined;
     setReconciliationLoading(true);
     setReconciliationFailed(false);
     loadReconciliation(activeEmployeeId, currentYear)
@@ -950,7 +1043,7 @@ function App() {
       .catch(() => { if (!cancelled) { setReconciliation(null); setReconciliationFailed(true); } })
       .finally(() => { if (!cancelled) setReconciliationLoading(false); });
     return () => { cancelled = true; };
-  }, [session, activeEmployeeId, currentYear, needsOrgChoice, calendarDataVersion, reconciliationAttempt]);
+  }, [session, activeEmployeeId, currentYear, needsOrgChoice, calendarDataVersion, reconciliationAttempt, employeeCalendarReady]);
   const pendingReconciliationCount = reconciliation?.pendingCount ?? 0;
   useEffect(() => {
     // Nothing left to reconcile: the modal has nothing to show.
@@ -964,11 +1057,12 @@ function App() {
       setAnnualTargets([]);
       return undefined;
     }
+    if (!employeeCalendarReady) return undefined;
     loadAnnualTargets(activeEmployeeId)
       .then((targets) => { if (!cancelled) setAnnualTargets(targets); })
       .catch(() => { if (!cancelled) setAnnualTargets([]); });
     return () => { cancelled = true; };
-  }, [session, activeEmployeeId, needsOrgChoice]);
+  }, [session, activeEmployeeId, needsOrgChoice, employeeCalendarReady]);
   const currentYearTarget = useMemo(
     () => annualTargets.find((target) => target.year === currentYear) ?? null,
     [annualTargets, currentYear],
@@ -1005,6 +1099,7 @@ function App() {
       if (session && session.role !== 'EMPLOYEE' && !needsOrgChoice) {
         try {
           const versions = await listRemoteScheduleVersions(effectiveAreaId);
+          setScheduleVersions(versions);
           const dates = new Set<string>();
           for (const version of versions) {
             if (version.status !== 'DRAFT') continue;
@@ -1040,12 +1135,13 @@ function App() {
       setPendingApprovalsCount(0);
       return undefined;
     }
+    if (!calendarReady) return undefined;
     let cancelled = false;
     listRemoteApprovals({ kind: isTimeOffUiEnabled() ? 'ALL' : 'SHIFT_CHANGE', status: 'PENDING', limit: 100 })
       .then((page) => { if (!cancelled) setPendingApprovalsCount(page.requests.filter((item) => isDecidable(item, sessionEmployeeId)).length); })
       .catch(() => { /* the badge is a convenience; the inbox reports its own errors */ });
     return () => { cancelled = true; };
-  }, [managesRequests, needsOrgChoice, sessionEmployeeId, effectiveAreaId]);
+  }, [managesRequests, needsOrgChoice, sessionEmployeeId, calendarReady]);
 
   const prevRouteRef = useRef(route);
   useEffect(() => {
@@ -1203,7 +1299,11 @@ function App() {
               ? t('conflicts.dayOffFullDay')
           : error instanceof ApiError && error.code === 'SHIFT_TIMES_REQUIRED'
             ? t('conflicts.timedRequiresTimes')
-            : t('importConflict.saveShiftFailed');
+            : error instanceof ApiError && error.code === 'EMPLOYEE_AREA_MISMATCH'
+              ? (error.details?.validFrom
+                ? `El empleado no pertenece a esta área en la fecha del turno (vigencia desde ${String(error.details.validFrom)}).`
+                : 'El empleado no pertenece a esta área en la fecha del turno.')
+              : t('importConflict.saveShiftFailed');
       setAppFeedback({ kind: 'alert', message });
     } finally {
       setAppOperation('idle');
@@ -2141,9 +2241,11 @@ function App() {
     : null;
   const effectiveAreaContext = activeAreas.length === 0
     ? null
+    : noAreaFilterActive
+    ? { name: t('areas.noAreasOption') }
     : (effectiveAreaId
       ? activeAreas.find((area) => area.id === effectiveAreaId) ?? null
-      : (viewedEmployeeArea ?? (activeAreas.length >= 2 ? { name: t('areas.allCompany') } : activeAreas[0])));
+      : (viewedEmployeeArea ?? orderedActiveAreas[0] ?? null));
   const calendarEmployeeControl = session && !needsOrgChoice && !accountIncomplete ? (
     session.role === 'EMPLOYEE' ? (
       <div className="calendar-toolbar__employee-readonly" data-testid="calendar-employee-readonly">
@@ -2176,6 +2278,15 @@ function App() {
     )
   ) : null;
   const canSelectCalendarArea = session?.role === 'OWNER' || session?.role === 'ADMIN';
+  // Primary area first (orderedActiveAreas), then "(Sin áreas)".
+  const adminAreaFilterOptions = [
+    ...orderedActiveAreas.map((area) => ({
+      value: area.id,
+      label: area.name,
+      searchText: `${area.name} ${area.code ?? ''}`.toLowerCase(),
+    })),
+    { value: NO_AREA_FILTER, label: t('areas.noAreasOption'), searchText: t('areas.noAreasOption').toLowerCase() },
+  ];
   const showEmployeeAreaSelector = session?.role === 'EMPLOYEE' && selfEmployeeAreas.length >= 2;
   const calendarAreaControl = session && !needsOrgChoice && !accountIncomplete && (
     showEmployeeAreaSelector ? (
@@ -2184,7 +2295,8 @@ function App() {
           label={t('areas.contextLabel')}
           value={effectiveAreaId ?? ''}
           onChange={(value) => { if (value) setSelectedAreaId(value); }}
-          searchPlaceholder={t('orgSelector.searchPlaceholder')}
+          searchable={selfEmployeeAreas.length >= AREA_SEARCH_MIN_OPTIONS}
+          searchPlaceholder={t('areas.searchPlaceholder')}
           emptyMessage={t('orgSelector.noResults')}
           ariaLabel={t('areas.contextLabel')}
           options={selfEmployeeAreas.map((area) => ({
@@ -2195,24 +2307,17 @@ function App() {
           style={{ width: '100%' }}
         />
       </div>
-    ) : activeAreas.length >= 2 && canSelectCalendarArea ? (
+    ) : orderedActiveAreas.length >= 2 && canSelectCalendarArea ? (
       <div className="calendar-toolbar__area-filter" data-testid="calendar-area-filter">
         <SearchableSelect
           label={t('areas.contextLabel')}
-          value={selectedAreaId ?? ''}
-          onChange={(value) => setSelectedAreaId(value || null)}
-          placeholder={t('areas.allCompany')}
-          searchPlaceholder={t('orgSelector.searchPlaceholder')}
+          value={noAreaFilterActive ? NO_AREA_FILTER : (effectiveAreaId ?? '')}
+          onChange={(value) => { if (value) setSelectedAreaId(value); }}
+          searchable={adminAreaFilterOptions.length >= AREA_SEARCH_MIN_OPTIONS}
+          searchPlaceholder={t('areas.searchPlaceholder')}
           emptyMessage={t('orgSelector.noResults')}
           ariaLabel={t('areas.contextLabel')}
-          options={[
-            { value: '', label: t('areas.allCompany'), searchText: t('areas.allCompany').toLowerCase() },
-            ...activeAreas.map((area) => ({
-              value: area.id,
-              label: area.name,
-              searchText: `${area.name} ${area.code ?? ''}`.toLowerCase(),
-            })),
-          ]}
+          options={adminAreaFilterOptions}
           style={{ width: '100%' }}
         />
       </div>
@@ -2273,24 +2378,18 @@ function App() {
           <strong>{activeAreas[0].name}</strong>
         </label>
       )}
-      {session.role !== 'EMPLOYEE' && activeAreas.length >= 2 && (
+      {session.role !== 'EMPLOYEE' && orderedActiveAreas.length >= 2 && (
         <label>
           {t('areas.contextLabel')}
           <SearchableSelect
             label=""
-            value={selectedAreaId ?? ''}
-            onChange={(value) => setSelectedAreaId(value || null)}
-            searchPlaceholder={t('orgSelector.searchPlaceholder')}
+            value={noAreaFilterActive ? NO_AREA_FILTER : (effectiveAreaId ?? '')}
+            onChange={(value) => { if (value) setSelectedAreaId(value); }}
+            searchable={adminAreaFilterOptions.length >= AREA_SEARCH_MIN_OPTIONS}
+            searchPlaceholder={t('areas.searchPlaceholder')}
             emptyMessage={t('orgSelector.noResults')}
             ariaLabel={t('areas.contextLabel')}
-            options={[
-              { value: '', label: t('areas.allCompany'), searchText: t('areas.allCompany').toLowerCase() },
-              ...activeAreas.map((area) => ({
-                value: area.id,
-                label: area.name,
-                searchText: `${area.name} ${area.code ?? ''}`.toLowerCase(),
-              })),
-            ]}
+            options={adminAreaFilterOptions}
             style={{ width: '100%' }}
           />
         </label>
@@ -2684,7 +2783,17 @@ function App() {
 
       <RequestCenterModal
         isOpen={isApprovalsOpen && !isImporting}
-        onClose={() => { setIsApprovalsOpen(false); setEmployeeRequestView('list'); void refreshCalendarData(); }}
+        onClose={() => {
+          setIsApprovalsOpen(false);
+          setEmployeeRequestView('list');
+          // Only a decision or an own request changed server state: closing a
+          // read-only visit no longer reloads the whole calendar.
+          if (requestCenterChangedRef.current) {
+            requestCenterChangedRef.current = false;
+            void refreshCalendarData();
+          }
+        }}
+        onChanged={() => { requestCenterChangedRef.current = true; }}
         initialTab={requestCenterTab}
         canManage={Boolean(session && (session.role === 'PLANNER' || isAdminRole(session.role)))}
         hasEmployee={Boolean(session?.employeeId)}
@@ -2700,7 +2809,10 @@ function App() {
             onViewChange={setEmployeeRequestView}
             onSelectShift={handleOpenAssociatedShift}
             refreshSignal={employeeRequestRefreshSignal}
-            onRefresh={() => setEmployeeRequestRefreshSignal((current) => current + 1)}
+            onRefresh={() => {
+              requestCenterChangedRef.current = true;
+              setEmployeeRequestRefreshSignal((current) => current + 1);
+            }}
           />
         ) : null}
       />
@@ -3069,9 +3181,16 @@ function App() {
           currentUserRole={session.role}
           initialEmployeeId={equipoInitialEmployeeId}
           onChanged={() => {
-            if (session) {
-              void hydrateAuthenticated(session);
-            }
+            // Team changes only alter the roster and areas: refresh those two in
+            // parallel instead of re-running the whole hydration (which also
+            // re-fetched the calendar month and flashed its loading state).
+            if (!session) return;
+            void Promise.all([listRemoteAreas(), listRemoteEmployees()])
+              .then(([nextAreas, nextEmployees]) => {
+                setAreas(nextAreas);
+                setEmployees(nextEmployees);
+              })
+              .catch(() => { void hydrateAuthenticated(session); });
           }}
         />
       )}
