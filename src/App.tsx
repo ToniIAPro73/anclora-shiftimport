@@ -427,7 +427,9 @@ function App() {
     // not keep navigation and team management behind the slower calendar API.
     setCalendarBootstrapLoading(true);
     setAuthResolved(true);
-    const remoteShifts = await loadRemoteShifts(initialEmployeeId, effectiveAreaId);
+    const remoteShifts = effectiveAreaId
+      ? await loadRemoteShifts(initialEmployeeId, effectiveAreaId)
+      : await loadRemoteShifts(initialEmployeeId);
     if (epoch !== authEpochRef.current) {
       return;
     }
@@ -724,7 +726,7 @@ function App() {
     }
     setSelectedEmployeeId(employeeId);
     try {
-      setShifts(await loadRemoteShifts(employeeId, effectiveAreaId));
+      setShifts(effectiveAreaId ? await loadRemoteShifts(employeeId, effectiveAreaId) : await loadRemoteShifts(employeeId));
     } catch (error) {
       console.error('Failed to load employee shifts', error);
     }
@@ -766,7 +768,7 @@ function App() {
     if (!session) return;
     if (session.role === 'EMPLOYEE') {
       if (session.employeeId) {
-        loadRemoteShifts(session.employeeId, effectiveAreaId)
+        (effectiveAreaId ? loadRemoteShifts(session.employeeId, effectiveAreaId) : loadRemoteShifts(session.employeeId))
           .then(setShifts)
           .catch((error) => console.error('Failed to load employee shifts', error));
       }
@@ -774,7 +776,7 @@ function App() {
     }
     const candidates = visibleEmployees.filter((employee) => employee.status === 'active');
     if (selectedEmployeeId && candidates.some((employee) => employee.id === selectedEmployeeId)) {
-      loadRemoteShifts(selectedEmployeeId, effectiveAreaId)
+      (effectiveAreaId ? loadRemoteShifts(selectedEmployeeId, effectiveAreaId) : loadRemoteShifts(selectedEmployeeId))
         .then(setShifts)
         .catch((error) => console.error('Failed to load employee shifts', error));
       return;
@@ -786,7 +788,7 @@ function App() {
     }
     setSelectedEmployeeId(next);
     if (next) {
-      loadRemoteShifts(next, effectiveAreaId)
+      (effectiveAreaId ? loadRemoteShifts(next, effectiveAreaId) : loadRemoteShifts(next))
         .then(setShifts)
         .catch((error) => console.error('Failed to load employee shifts', error));
     } else {
@@ -991,7 +993,9 @@ function App() {
         : (selectedEmployeeId ?? (session?.role === 'EMPLOYEE' ? session.employeeId : null));
 
       if (session && activeEmpId) {
-        const remoteShifts = await loadRemoteShifts(activeEmpId, effectiveAreaId);
+        const remoteShifts = effectiveAreaId
+          ? await loadRemoteShifts(activeEmpId, effectiveAreaId)
+          : await loadRemoteShifts(activeEmpId);
         setShifts(remoteShifts);
       } else if (!session) {
         const localShifts = await loadShifts();

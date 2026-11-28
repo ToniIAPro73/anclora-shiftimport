@@ -168,7 +168,7 @@ describe('App — area context (dashboard)', () => {
 
     // The working employee is re-resolved inside the area, never kept from
     // another area silently.
-    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-a'));
+    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-a', 'area-n'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Empleado:' }));
     const options = screen.getAllByRole('option').map((option) => option.textContent);
@@ -187,7 +187,7 @@ describe('App — area context (dashboard)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Área' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Área' }));
     fireEvent.click(screen.getByRole('option', { name: 'Norte' }));
-    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-a'));
+    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-a', 'area-n'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Área' }));
     fireEvent.click(screen.getByRole('option', { name: 'Toda la empresa' }));

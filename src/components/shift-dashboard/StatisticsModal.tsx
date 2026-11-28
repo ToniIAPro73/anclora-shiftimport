@@ -302,7 +302,9 @@ export function StatisticsModal({
     let cancelled = false;
     setLoading(true);
     setFailed(false);
-    loadCalendarStats(employeeId, year, month + 1, areaId)
+    (areaId
+      ? loadCalendarStats(employeeId, year, month + 1, areaId)
+      : loadCalendarStats(employeeId, year, month + 1))
       .then((stats) => { if (!cancelled) setRemote(stats); })
       .catch(() => { if (!cancelled) setFailed(true); })
       .finally(() => { if (!cancelled) setLoading(false); });

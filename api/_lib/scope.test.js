@@ -57,7 +57,7 @@ function makeScopeSql() {
       const orgRows = employees.filter((row) => row.organization_id === values[0]);
       return Promise.resolve(text.includes('area_id = ?')
         ? orgRows.filter((row) => row.area_id === values[1])
-        : text.includes('id = ?')
+        : text.includes('AND id = ?')
           ? orgRows.filter((row) => row.id === values[1])
           : orgRows);
     }
