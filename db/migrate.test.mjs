@@ -495,6 +495,7 @@ describe('db/migrate.mjs Hardened Safety & Reconciliation Tooling', () => {
           'check_user_access_pending_person_invitation_integrity',
           'guard_user_access_invitation_mutation',
           'guard_user_access_invitation_delete',
+          'check_operational_person_link_validity',
         ],
         indexes: [
           'import_effects_resource_idx',

@@ -623,6 +623,8 @@ export const MIGRATION_SENTINELS = {
     cat.constraints.has('approval_requests_subject_xor_check') &&
     Boolean(cat.constraintDefs?.get('notifications_type_check')?.includes('TIME_OFF_REQUEST_RESOLVED')) &&
     Boolean(cat.constraintDefs?.get('organization_audit_events_event_type_check')?.includes('time_off_request.manual_override')),
+  '0051_operational_person_without_access.sql': (cat) =>
+    cat.routines.has('check_operational_person_link_validity'),
 };
 
 /**

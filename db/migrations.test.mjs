@@ -581,3 +581,23 @@ describe('0050_time_off_requests_and_unified_approvals.sql (static)', () => {
     expect(sql).toContain("'TIME_OFF_REQUEST'");
   });
 });
+
+describe('0051_operational_person_without_access.sql (static)', () => {
+  const dir = resolve(dirname(fileURLToPath(import.meta.url)), 'migrations');
+  const read = (name) => readFile(resolve(dir, name), 'utf8');
+
+  it('only rebinds the person/profile link rule; no data changes, no transaction control', async () => {
+    const sql = await read('0051_operational_person_without_access.sql');
+    // plpgsql bodies use BEGIN/END; only top-level transaction statements are forbidden.
+    expect(sql).not.toMatch(/^\s*(BEGIN|START\s+TRANSACTION|COMMIT|ROLLBACK)\s*;/im);
+    expect(sql).not.toMatch(/\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE|DELETE\s+FROM|UPDATE\s+\w+\s+SET|INSERT\s+INTO)\b/i);
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION check_operational_person_link_validity()');
+    expect(sql).toContain("NOT IN ('PENDING_INVITATION', 'ACTIVE', 'INACTIVE')");
+  });
+
+  it('keeps the 0039 invitation invariants untouched', async () => {
+    const sql = await read('0051_operational_person_without_access.sql');
+    expect(sql).not.toMatch(/check_user_access_pending_person_invitation_integrity|user_access_invitations\s+(ADD|DROP)/i);
+    expect(sql).not.toMatch(/DISABLE\s+TRIGGER/i);
+  });
+});
