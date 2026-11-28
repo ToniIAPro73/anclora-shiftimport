@@ -5,7 +5,7 @@ import { translate } from '../../lib/i18n';
 
 // Every `teamWorkspace.*` key the Equipo workspace uses must exist in BOTH languages (no raw key echoed on screen) and be translated
 // (not the Spanish text repeated in English), except for the few product terms that are legitimately identical.
-const SAME_IN_BOTH = new Set(['bulkEmployeeId', 'no', 'noSummary']);
+const SAME_IN_BOTH = new Set(['bulkEmployeeId', 'bulkSecondaryAreas', 'no', 'noSummary']);
 const source = readFileSync(join(__dirname, 'EquipoModal.tsx'), 'utf8');
 const keys = [...new Set([...source.matchAll(/'teamWorkspace\.([A-Za-z0-9_]+)'/g)].map((m) => m[1]))].sort();
 

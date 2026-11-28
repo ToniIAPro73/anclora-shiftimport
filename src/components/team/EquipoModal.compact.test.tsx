@@ -149,15 +149,17 @@ describe('Equipo móvil — Asignaciones', () => {
     expect(screen.getByText(/Dave Worker with a very long second surname/)).toBeInTheDocument();
   });
 
-  it('multi-selection and the apply rule are unchanged: needs a target area and at least one employee', async () => {
+  it('multi-selection and the apply rule: needs a target area and at least one eligible employee', async () => {
     renderModal(true, 'assignments');
     await screen.findByTestId('bulk-employees-cards');
     const apply = screen.getByTestId('apply-bulk-move-button');
+    // Without a destination nobody is eligible: nothing can be selected or applied.
+    expect(screen.getByTestId('select-emp-emp-bob')).toBeDisabled();
+    expect(apply).toBeDisabled();
+    fireEvent.change(screen.getByTestId('bulk-target-area-select'), { target: { value: 'area-sec' } });
     fireEvent.click(screen.getByTestId('select-emp-emp-bob'));
     fireEvent.click(screen.getByTestId('select-emp-emp-dave'));
     expect(screen.getByTestId('bulk-footer')).toHaveTextContent('2 empleados seleccionados');
-    expect(apply).toBeDisabled(); // no destination area yet
-    fireEvent.change(screen.getByTestId('bulk-target-area-select'), { target: { value: 'area-sec' } });
     expect(apply).toBeEnabled();
     expect(apply).toHaveTextContent('Aplicar a 2 empleados');
     fireEvent.click(screen.getByTestId('select-emp-emp-bob'));

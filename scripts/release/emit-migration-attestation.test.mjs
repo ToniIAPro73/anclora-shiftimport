@@ -18,7 +18,7 @@ describe('ShiftImport migration attestation adapter', () => {
     expect(first.migration_name).toBe(disk.names[0])
     expect(first.checksum).toBe(disk.migrations[0].sha256)
     expect(first.rolled_back_at).toBeNull()
-    expect(disk.count).toBe(50)
+    expect(disk.count).toBe(51)
   })
 
   it('rejects a missing migration and a ledger checksum mismatch', () => {
