@@ -44,6 +44,8 @@ import {
   loadReconciliation,
   type ReconciliationWorklist,
   loadRemoteShifts,
+  listRemoteEmployeeIdsWithShiftsInArea,
+  NO_AREA_API_FILTER,
   resolveSourceIdentity,
   matchRemoteEmployee,
   RemoteAnnualTarget,
@@ -475,9 +477,10 @@ function App() {
     // not keep navigation and team management behind the slower calendar API.
     setCalendarBootstrapLoading(true);
     setAuthResolved(true);
-    markShiftLoad(initialEmployeeId, effectiveAreaId);
-    const remoteShifts = effectiveAreaId
-      ? await loadRemoteShifts(initialEmployeeId, effectiveAreaId)
+    const hydrateShiftsArea = hydrateNoAreaFilter ? NO_AREA_API_FILTER : effectiveAreaId;
+    markShiftLoad(initialEmployeeId, hydrateShiftsArea);
+    const remoteShifts = hydrateShiftsArea
+      ? await loadRemoteShifts(initialEmployeeId, hydrateShiftsArea)
       : await loadRemoteShifts(initialEmployeeId);
     if (epoch !== authEpochRef.current) {
       return;
@@ -765,6 +768,33 @@ function App() {
     && (session?.role === 'OWNER' || session?.role === 'ADMIN')
     && orderedActiveAreas.length >= 2
     && selectedAreaId === NO_AREA_FILTER;
+  // Shifts/statistics are filtered by the shift's OWN area (historical truth):
+  // "(Sin áreas)" asks for area_id IS NULL, never "every area".
+  const shiftsAreaParam = noAreaFilterActive ? NO_AREA_API_FILTER : effectiveAreaId;
+  // Historical roster for the area filter (OWNER/ADMIN): employees whose shifts
+  // in the visible month belong to the selected area (or have no area), even if
+  // their CURRENT assignments differ. Current membership alone would hide
+  // legitimate historical shifts (e.g. pre-assignment shifts without area).
+  const [historicalRoster, setHistoricalRoster] = useState<{ key: string; ids: Set<string> } | null>(null);
+  const historicalRosterArea = session && (session.role === 'OWNER' || session.role === 'ADMIN') && !needsOrgChoice
+    ? (noAreaFilterActive ? NO_AREA_API_FILTER : effectiveAreaId)
+    : null;
+  const rosterMonthFrom = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-01`;
+  const rosterMonthTo = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(new Date(currentYear, currentMonth + 1, 0).getDate()).padStart(2, '0')}`;
+  const historicalRosterKey = historicalRosterArea ? `${historicalRosterArea}|${rosterMonthFrom}|${rosterMonthTo}` : null;
+  useEffect(() => {
+    if (!historicalRosterArea || !historicalRosterKey) return undefined;
+    let cancelled = false;
+    listRemoteEmployeeIdsWithShiftsInArea(historicalRosterArea, rosterMonthFrom, rosterMonthTo)
+      .then((ids) => { if (!cancelled) setHistoricalRoster({ key: historicalRosterKey, ids: new Set(ids) }); })
+      .catch(() => { if (!cancelled) setHistoricalRoster({ key: historicalRosterKey, ids: new Set() }); });
+    return () => { cancelled = true; };
+  }, [historicalRosterArea, historicalRosterKey, rosterMonthFrom, rosterMonthTo]);
+  const historicalRosterIds = historicalRoster && historicalRoster.key === historicalRosterKey ? historicalRoster.ids : null;
+  // While the month's historical roster is loading, the working employee is
+  // not replaced (they may still be legitimately listed for the new month).
+  const historicalRosterPending = Boolean(historicalRosterKey) && historicalRoster?.key !== historicalRosterKey;
+
   // Roster offered in the team-bar selector (ADMIN): narrowed to the area
   // when one is in context; the full org roster otherwise.
   const visibleEmployees = useMemo(
@@ -777,14 +807,15 @@ function App() {
           return !area || area.active;
         });
       });
+      const hasHistory = (employee: RemoteEmployee) => Boolean(historicalRosterIds?.has(employee.id));
       if (noAreaFilterActive) {
-        return operationalEmployees.filter((employee) => getEmpAreaIds(employee).length === 0);
+        return operationalEmployees.filter((employee) => getEmpAreaIds(employee).length === 0 || hasHistory(employee));
       }
       return session && session.role !== 'EMPLOYEE' && effectiveAreaId !== null
-        ? operationalEmployees.filter((employee) => getEmpAreaIds(employee).includes(effectiveAreaId))
+        ? operationalEmployees.filter((employee) => getEmpAreaIds(employee).includes(effectiveAreaId) || hasHistory(employee))
         : operationalEmployees;
     },
-    [session, effectiveAreaId, noAreaFilterActive, employees, areas, getEmpAreaIds],
+    [session, effectiveAreaId, noAreaFilterActive, employees, areas, getEmpAreaIds, historicalRosterIds],
   );
   const activeVisibleEmployees = useMemo(
     () => visibleEmployees.filter((employee) => employee.status === 'active'),
@@ -796,16 +827,16 @@ function App() {
       return;
     }
     setSelectedEmployeeId(employeeId);
-    markShiftLoad(employeeId, effectiveAreaId);
+    markShiftLoad(employeeId, shiftsAreaParam);
     setPendingShiftEmployeeId(employeeId);
     try {
-      setShifts(effectiveAreaId ? await loadRemoteShifts(employeeId, effectiveAreaId) : await loadRemoteShifts(employeeId));
+      setShifts(shiftsAreaParam ? await loadRemoteShifts(employeeId, shiftsAreaParam) : await loadRemoteShifts(employeeId));
     } catch (error) {
       console.error('Failed to load employee shifts', error);
     } finally {
       setPendingShiftEmployeeId((current) => (current === employeeId ? null : current));
     }
-  }, [isImporting, effectiveAreaId, markShiftLoad]);
+  }, [isImporting, shiftsAreaParam, markShiftLoad]);
 
   useEffect(() => {
     if (selectedAreaId && selectedAreaId !== NO_AREA_FILTER && !activeAreas.some((area) => area.id === selectedAreaId)) {
@@ -844,19 +875,20 @@ function App() {
   useEffect(() => {
     if (!session) return;
     if (session.role === 'EMPLOYEE') {
-      if (session.employeeId && !isRecentShiftLoad(session.employeeId, effectiveAreaId)) {
-        markShiftLoad(session.employeeId, effectiveAreaId);
-        (effectiveAreaId ? loadRemoteShifts(session.employeeId, effectiveAreaId) : loadRemoteShifts(session.employeeId))
+      if (session.employeeId && !isRecentShiftLoad(session.employeeId, shiftsAreaParam)) {
+        markShiftLoad(session.employeeId, shiftsAreaParam);
+        (shiftsAreaParam ? loadRemoteShifts(session.employeeId, shiftsAreaParam) : loadRemoteShifts(session.employeeId))
           .then(setShifts)
           .catch((error) => console.error('Failed to load employee shifts', error));
       }
       return;
     }
     const candidates = visibleEmployees.filter((employee) => employee.status === 'active');
+    if (historicalRosterPending && selectedEmployeeId && !candidates.some((employee) => employee.id === selectedEmployeeId)) return;
     if (selectedEmployeeId && candidates.some((employee) => employee.id === selectedEmployeeId)) {
-      if (isRecentShiftLoad(selectedEmployeeId, effectiveAreaId)) return;
-      markShiftLoad(selectedEmployeeId, effectiveAreaId);
-      (effectiveAreaId ? loadRemoteShifts(selectedEmployeeId, effectiveAreaId) : loadRemoteShifts(selectedEmployeeId))
+      if (isRecentShiftLoad(selectedEmployeeId, shiftsAreaParam)) return;
+      markShiftLoad(selectedEmployeeId, shiftsAreaParam);
+      (shiftsAreaParam ? loadRemoteShifts(selectedEmployeeId, shiftsAreaParam) : loadRemoteShifts(selectedEmployeeId))
         .then(setShifts)
         .catch((error) => console.error('Failed to load employee shifts', error));
       return;
@@ -868,16 +900,16 @@ function App() {
     }
     setSelectedEmployeeId(next);
     if (next) {
-      markShiftLoad(next, effectiveAreaId);
+      markShiftLoad(next, shiftsAreaParam);
       setPendingShiftEmployeeId(next);
-      (effectiveAreaId ? loadRemoteShifts(next, effectiveAreaId) : loadRemoteShifts(next))
+      (shiftsAreaParam ? loadRemoteShifts(next, shiftsAreaParam) : loadRemoteShifts(next))
         .then(setShifts)
         .catch((error) => console.error('Failed to load employee shifts', error))
         .finally(() => setPendingShiftEmployeeId((current) => (current === next ? null : current)));
     } else {
       setShifts([]);
     }
-  }, [session, visibleEmployees, selectedEmployeeId, effectiveAreaId, isRecentShiftLoad, markShiftLoad]);
+  }, [session, visibleEmployees, selectedEmployeeId, shiftsAreaParam, isRecentShiftLoad, markShiftLoad, historicalRosterPending]);
 
   /** Persist changes through the right backend: remote when authenticated,
    * localStorage for guests. */
@@ -936,6 +968,11 @@ function App() {
   const activeEmployeeId = session
     ? (session.role === 'EMPLOYEE' ? (session.employeeId ?? null) : (selectedEmployeeId ?? null))
     : null;
+  // Temporal validity applies to NEW shifts only: in "(Sin áreas)" an employee
+  // who currently belongs to an area keeps their historical no-area shifts
+  // visible, but no new no-area shift can be created for them here.
+  const activeEmployeeRecord = activeEmployeeId ? employees.find((employee) => employee.id === activeEmployeeId) ?? null : null;
+  const noAreaCreateBlocked = noAreaFilterActive && Boolean(activeEmployeeRecord && getEmpAreaIds(activeEmployeeRecord).length > 0);
   // Planning DRAFT rows of the visible month for the working employee: read-only, never published shifts.
   const [draftShifts, setDraftShifts] = useState<Shift[]>([]);
   useEffect(() => {
@@ -1087,8 +1124,8 @@ function App() {
         : (selectedEmployeeId ?? (session?.role === 'EMPLOYEE' ? session.employeeId : null));
 
       if (session && activeEmpId) {
-        const remoteShifts = effectiveAreaId
-          ? await loadRemoteShifts(activeEmpId, effectiveAreaId)
+        const remoteShifts = shiftsAreaParam
+          ? await loadRemoteShifts(activeEmpId, shiftsAreaParam)
           : await loadRemoteShifts(activeEmpId);
         setShifts(remoteShifts);
       } else if (!session) {
@@ -1125,7 +1162,7 @@ function App() {
     } finally {
       setIsRefreshingCalendar(false);
     }
-  }, [session, selectedEmployeeId, needsOrgChoice, effectiveAreaId]);
+  }, [session, selectedEmployeeId, needsOrgChoice, effectiveAreaId, shiftsAreaParam]);
 
   // The sidebar/topbar badge must be right on load, not only after the first action: managers read what they can still decide.
   const managesRequests = Boolean(session && (session.role === 'PLANNER' || isAdminRole(session.role)));
@@ -2513,7 +2550,7 @@ function App() {
           contextSummary={contextSummary}
       onSignIn={!session ? () => { if (!isImporting) setIsAuthOpen(true); } : undefined}
       onImport={session && effectiveAreaId && activeVisibleEmployees.length === 0 ? undefined : () => { if (!isImporting && authResolved) setIsImportOpen(true); }}
-      onAddShift={session && !activeEmployeeId ? undefined : () => {
+      onAddShift={session && (!activeEmployeeId || noAreaCreateBlocked) ? undefined : () => {
         if (isImporting) return;
         setEditingShiftId(null);
         setDraftShiftDate(null);
@@ -2624,14 +2661,14 @@ function App() {
             onAnnotationsChanged={() => setAnnotationsVersion((value) => value + 1)}
             onDayChanged={() => { void refreshCalendarData(); }}
             pendingTimeOff={pendingTimeOff}
-            createDisabled={Boolean(session && !activeEmployeeId)}
+            createDisabled={Boolean(session && (!activeEmployeeId || noAreaCreateBlocked))}
           />
         </section>
         <StatisticsModal
           isOpen={statsOpen}
           onClose={() => setStatsOpen(false)}
           employeeId={session ? activeEmployeeId : null}
-          areaId={session ? effectiveAreaId : null}
+          areaId={session ? shiftsAreaParam : null}
           year={currentYear}
           month={currentMonth}
           monthLabel={monthLabel}

@@ -19,7 +19,7 @@ vi.mock('./lib/session', async (importOriginal) => {
 
 vi.mock('./lib/remote', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./lib/remote')>();
-  return { ...actual, listRemoteEmployees: vi.fn(), loadRemoteShifts: vi.fn(), loadRemoteTodayShifts: vi.fn(), listRemoteAreas: vi.fn(), listRemoteScheduleVersions: vi.fn() };
+  return { ...actual, listRemoteEmployees: vi.fn(), loadRemoteShifts: vi.fn(), loadRemoteTodayShifts: vi.fn(), listRemoteAreas: vi.fn(), listRemoteScheduleVersions: vi.fn(), listRemoteEmployeeIdsWithShiftsInArea: vi.fn() };
 });
 
 const mockedFetchResolvedSession = vi.mocked(session.fetchResolvedSession);
@@ -28,6 +28,7 @@ const mockedLoadRemoteShifts = vi.mocked(remote.loadRemoteShifts);
 const mockedLoadRemoteTodayShifts = vi.mocked(remote.loadRemoteTodayShifts);
 const mockedListRemoteAreas = vi.mocked(remote.listRemoteAreas);
 const mockedListRemoteScheduleVersions = vi.mocked(remote.listRemoteScheduleVersions);
+const mockedHistoricalRoster = vi.mocked(remote.listRemoteEmployeeIdsWithShiftsInArea);
 
 setupLocalStorageMock();
 afterEach(cleanup);
@@ -41,6 +42,7 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
   mockedListRemoteScheduleVersions.mockResolvedValue([]);
+  mockedHistoricalRoster.mockResolvedValue([]);
 });
 
 const adminSession: SessionInfo = {
@@ -188,12 +190,40 @@ describe('App — area context (dashboard)', () => {
     await waitFor(() => expect(screen.getByTestId('calendar-area-filter')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Área' }));
     fireEvent.click(screen.getByRole('option', { name: '(Sin áreas)' }));
-    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-c'));
+    // Shifts are filtered by their OWN area: area_id IS NULL ("__none__"), not "every area".
+    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-c', '__none__'));
     expect(screen.getByRole('button', { name: 'Área' }).textContent).toContain('(Sin áreas)');
 
     fireEvent.click(screen.getByRole('button', { name: 'Empleado:' }));
     const options = screen.getAllByRole('option').map((option) => option.textContent);
     expect(options).toEqual(['Employee C']);
+  });
+
+  it('2+ areas: "(Sin áreas)" also lists employees with no-area shifts in the month although they now belong to areas', async () => {
+    mockedFetchResolvedSession.mockResolvedValue({ session: adminSession, needsOrgChoice: false });
+    mockedListRemoteEmployees.mockResolvedValue(employees);
+    mockedListRemoteAreas.mockResolvedValue([area(), area({ id: 'area-s', name: 'Sur' })]);
+    mockedLoadRemoteShifts.mockResolvedValue([]);
+    // emp-a belongs to Norte today but has historical shifts without area this month.
+    mockedHistoricalRoster.mockImplementation(async (areaId) => (areaId === '__none__' ? ['emp-a'] : []));
+
+    renderApp();
+
+    await openContext();
+    await waitFor(() => expect(screen.getByTestId('calendar-area-filter')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Área' }));
+    fireEvent.click(screen.getByRole('option', { name: '(Sin áreas)' }));
+    await waitFor(() => expect(mockedHistoricalRoster).toHaveBeenCalledWith('__none__', expect.stringMatching(/^\d{4}-\d{2}-01$/), expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Empleado:' }));
+    await waitFor(() => {
+      const options = screen.getAllByRole('option').map((option) => option.textContent);
+      expect(options).toEqual(['Employee A', 'Employee C']);
+    });
+    // Historical shifts are visible, but no NEW no-area shift for someone who now belongs to an area.
+    fireEvent.click(screen.getByRole('option', { name: 'Employee A' }));
+    await waitFor(() => expect(mockedLoadRemoteShifts).toHaveBeenCalledWith('emp-a', '__none__'));
+    await waitFor(() => expect((document.querySelector('.month-day-add-button') as HTMLButtonElement | null)?.disabled).toBe(true));
   });
 
   it('no active areas: the area filter is not rendered', async () => {

@@ -466,6 +466,17 @@ const toShift = (row: RemoteShiftRow): Shift => ({
   hasHistory: row.hasHistory === true,
 });
 
+/** Area filter for historical data whose own area is NULL ("(Sin áreas)"). */
+export const NO_AREA_API_FILTER = '__none__';
+
+/** OWNER/ADMIN: employees with shifts in `areaId` (or without area) during [from, to], whatever their current areas. */
+export async function listRemoteEmployeeIdsWithShiftsInArea(areaId: string, from: string, to: string): Promise<string[]> {
+  const payload = await apiFetch<{ employeeIds: string[] }>(
+    `/api/employees?shiftsAreaId=${encodeURIComponent(areaId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+  );
+  return Array.isArray(payload.employeeIds) ? payload.employeeIds : [];
+}
+
 export async function loadRemoteShifts(employeeId: string, areaId?: string | null): Promise<Shift[]> {
   const areaQuery = areaId ? `&areaId=${encodeURIComponent(areaId)}` : '';
   const payload = await apiFetch<{ shifts: RemoteShiftRow[] }>(
