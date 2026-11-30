@@ -3207,7 +3207,9 @@ export async function upsertShifts(sql, ctx, rawShifts, { importId = null } = {}
     }
 
     const id = shift.id && UUID_RE.test(shift.id) ? shift.id : randomUUID();
-    const semanticFingerprint = shift.origin === 'IMP'
+    // Editing an existing row (even an imported one) updates it by id: the fingerprint
+    // upsert would try to INSERT the same id under a new fingerprint and hit the PK.
+    const semanticFingerprint = shift.origin === 'IMP' && !isExistingShiftEdit
       ? sha256([employeeId, shift.date, shift.shiftType ?? '', shift.countsAsWork ?? '', shift.startTime, shift.endTime, shift.location].join('\u001f'))
       : null;
     const writeLayer = 'CHANGE';

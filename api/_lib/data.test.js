@@ -133,6 +133,12 @@ function makeFakeSql({ employees = [], memberships = [], imports = [], users = [
     if (text.startsWith("SELECT employee_id, area_id, TO_CHAR(date, 'YYYY-MM-DD') AS date FROM shifts")) {
       return Promise.resolve(shifts.filter((s) => s.id === values[0] && s.organization_id === values[1]));
     }
+    // upsertShifts existing-row lookup (values: [id, organizationId, employeeId])
+    if (text.startsWith('SELECT area_id FROM shifts')) {
+      return Promise.resolve(shifts
+        .filter((s) => s.id === values[0] && s.organization_id === values[1] && s.employee_id === values[2])
+        .map((s) => ({ area_id: s.area_id ?? null })));
+    }
     // upsertShifts area snapshot: import/employee area lookups
     if (text.startsWith('SELECT area_id FROM imports')) {
       const found = imports.find((i) => i.id === values[0] && i.organization_id === values[1]);
@@ -524,6 +530,16 @@ describe('active-employee gate on import', () => {
       .rejects.toMatchObject({ status: 400, code: 'MANUAL_SHIFT_HISTORICAL_ONLY' });
     expect(state.transactionUsed).toBe(false);
     expect(calls.some((call) => call.text.startsWith('INSERT INTO shifts'))).toBe(false);
+  });
+
+  it('editing an existing imported shift updates it by id instead of re-inserting under a new fingerprint', async () => {
+    const existing = shiftRow({ id: UUID });
+    const { sql, calls } = makeFakeSql({ employees: [employeeRow(EMP_A1, ORG_A, { status: 'active' })], shifts: [existing] });
+    const saved = await upsertShifts(sql, adminCtx, [shiftInput({ origin: 'IMP', startTime: '16:00', endTime: '01:00' })]);
+    expect(saved).toHaveLength(1);
+    const insert = calls.find((call) => call.text.startsWith('INSERT INTO shifts'));
+    expect(insert.text).toContain('ON CONFLICT (id)');
+    expect(insert.text).not.toContain('semantic_fingerprint');
   });
 
   it('allows an IMP shift for an active employee', async () => {
