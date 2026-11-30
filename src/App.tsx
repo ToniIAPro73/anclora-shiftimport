@@ -115,6 +115,11 @@ import type { FutureImportDecision } from './lib/import-temporal';
  * (Format Memory v1). Separate from MIGRATION_DONE_KEY — shift data and
  * format profiles migrate independently. */
 const FORMAT_PROFILE_MIGRATION_DONE_KEY = 'anclora_shiftimport_format_profiles_migrated_v1';
+// Server error codes on shift save that have their own message under conflicts.saveErrors.
+const SHIFT_SAVE_ERROR_CODES = new Set([
+  'RESOURCE_CONFLICT', 'EMPLOYEE_NOT_ACTIVE', 'PLAN_LIMIT', 'MANUAL_SHIFT_HISTORICAL_ONLY',
+  'SELF_IMPORT_FUTURE_FORBIDDEN', 'SCOPE_FORBIDDEN', 'INVALID_REFERENCE', 'SHIFT_TIMES_INCOMPLETE',
+]);
 
 function insertShift(current: Shift[], incoming: Shift): Shift[] {
   return [...current.filter((shift) => shift.id !== incoming.id), normalizeShift(incoming)];
@@ -1338,9 +1343,11 @@ function App() {
             ? t('conflicts.timedRequiresTimes')
             : error instanceof ApiError && error.code === 'EMPLOYEE_AREA_MISMATCH'
               ? (error.details?.validFrom
-                ? `El empleado no pertenece a esta área en la fecha del turno (vigencia desde ${String(error.details.validFrom)}).`
-                : 'El empleado no pertenece a esta área en la fecha del turno.')
-              : t('importConflict.saveShiftFailed');
+                ? t('conflicts.saveErrors.EMPLOYEE_AREA_MISMATCH_SINCE', { validFrom: String(error.details.validFrom) })
+                : t('conflicts.saveErrors.EMPLOYEE_AREA_MISMATCH'))
+              : error instanceof ApiError && error.code && SHIFT_SAVE_ERROR_CODES.has(error.code)
+                ? t(`conflicts.saveErrors.${error.code}`)
+                : t('importConflict.saveShiftFailed');
       setAppFeedback({ kind: 'alert', message });
     } finally {
       setAppOperation('idle');
