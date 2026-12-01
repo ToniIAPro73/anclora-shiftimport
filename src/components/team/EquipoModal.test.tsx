@@ -845,7 +845,8 @@ describe('EquipoModal — Tab 4: ASIGNACIONES & Bulk Operations', () => {
     // A selection never survives a destination or effective-date change.
     fireEvent.click(screen.getByTestId('select-emp-emp-eve'));
     expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('1 de 1 seleccionados');
-    fireEvent.change(screen.getByTestId('bulk-effective-date-input'), { target: { value: '2026-12-01' } });
+    // Never today's date: the input defaults to today, and setting the same value fires no change (failed on 2026-12-01).
+    fireEvent.change(screen.getByTestId('bulk-effective-date-input'), { target: { value: '2099-12-01' } });
     expect(screen.getByTestId('bulk-selection-count')).toHaveTextContent('0 de 1 seleccionados');
     fireEvent.click(screen.getByTestId('select-emp-emp-eve'));
     fireEvent.change(screen.getByTestId('bulk-target-area-select'), { target: { value: 'area-ops' } });
