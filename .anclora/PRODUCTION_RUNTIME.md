@@ -1,14 +1,13 @@
 # Canonical user review and release protocol — workspace policy v2.2
-CHANGES_REMAIN_UNCOMMITTED_UNTIL_VALIDATED=true
 AUTO_PUSH_DEVELOPMENT=false
 PREVIEW_VALIDATION_REQUIRED_BEFORE_PROMOTION=false
 PREVIEW_VALIDATION_REQUIRED_FOR_DEVELOPMENT=false
 PREVIEW_REQUIRED_FOR_DEVELOPMENT=false
 PREVIEW_REQUIRED_FOR_PROMOTION=false
 PROMOTION_REQUIRES_PREVIEW_REVIEWED_SHA=false
-PROMOTION_PROTOCOL=Local changes -> QA and explicit Toni validation in development -> commit/push development -> STOP; separately authorized PROMOTE=FULL + exact validated development SHA -> one asynchronous full-chain workflow
+PROMOTION_PROTOCOL=Commit/push to development when the owner's instruction includes them -> explicit PROMOTE=FULL (authorization lasts for the task and its scope) + exact published development SHA -> one asynchronous full-chain workflow
 
-Toni validates every change in the development environment before the agent commits or pushes it. After pushing the validated change to `development`, the agent stops. Development acceptance does not require a Vercel Preview or a Preview-reviewed SHA. Promotion is a separate task: only Toni's exact `PROMOTE=FULL` token authorizes the ordered `development` -> `staging` -> `production` -> `main` workflow, using the exact development SHA already validated by Toni. The agent dispatches one full-chain workflow per repository, does not wait for or poll CI/deployment/workflow completion, and does not verify individual target branches. That workflow rejects failed source status and branch divergence, permits pending checks, validates all target branches before writing, and updates all three refs sequentially with fast-forward pushes. Toni reviews the promoted environments.
+The owner's instruction to commit and push is enough (D-2026-0064); there is no prior validation step. Promotion is a separate act: only an explicit `PROMOTE=FULL` authorizes the ordered `development` -> `staging` -> `production` -> `main` workflow for the repositories it names, using the exact published `development` SHA, and the authorization lasts for the task and its scope (D-2026-0065). The agent dispatches one full-chain workflow per repository, does not wait for or poll CI/deployment/workflow completion, and does not verify individual target branches. That workflow rejects failed source status and branch divergence, permits pending checks, validates all target branches before writing, and updates all three refs sequentially with fast-forward pushes. Toni reviews the promoted environments.
 
 # Anclora ShiftImport — Production Runtime Manifest
 
@@ -46,7 +45,6 @@ TOKEN_ECONOMY_POLICY=ADAPTIVE
 QA_MODE_DEFAULT=AUTO
 AUTO_PUSH_WORK_BRANCH=false
 AUTO_COMMIT_AFTER_VALIDATION=false
-COMMIT_PUSH_REQUIRES_EXPLICIT_USER_VALIDATION=true
 DEVELOPMENT_VALIDATION_REQUIRED=true
 STOP_AFTER_DEVELOPMENT_PUSH=true
 PUSH_TARGET=origin/development

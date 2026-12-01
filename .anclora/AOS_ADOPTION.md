@@ -57,7 +57,6 @@ Desde 2026-10-30, `anclora-shiftimport` queda formalmente cubierto por `MODAL_CO
 - CAVEMAN_OVERRIDE_MODEL_ADOPTED=true
 
 - AUTHORITY=anclora-governance
-- WORKSPACE_POLICY_STATUS=DEPRECATED_COMPATIBILITY_PROJECTION (ANCLORA_WORKSPACE_AGENT_POLICY.md; not an authority)
 
 ## Política de decisiones locales
 
