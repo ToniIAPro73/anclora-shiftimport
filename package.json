@@ -34,7 +34,7 @@
     "qa:identity:ensure": "node scripts/qa/ensure-qa-identity.mjs"
   },
   "dependencies": {
-    "@anclora/design-system": "github:ToniIAPro73/anclora-design-system#87655c449e3bda41787e82d00aa8a8e17473b616",
+    "@anclora/design-system": "github:ToniIAPro73/anclora-design-system#v1.0.0",
     "@neondatabase/serverless": "^1.0.2",
     "axios": "^1.6.0",
     "cors": "^2.8.5",
