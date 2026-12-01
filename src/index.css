@@ -5909,6 +5909,17 @@ button[aria-busy='true'] {
   }
 }
 
+/* Short desktop windows (e.g. a maximized browser at 125-150% OS scaling) squeezed 4/5-week rows to ~60px, which
+   silently clipped the second shift of a day (Regular + 1h Extras showed only one). Rows keep the viewport-filling 1fr
+   but never drop below the height of the header plus both visible shift rows; the grid scrolls inside its shell. */
+@media (max-height: 700px) and (min-width: 981px) {
+  .month-grid-shell:not(.month-grid-shell--six-weeks) { overflow-y: auto; padding-right: 8px; }
+  .month-grid-shell:not(.month-grid-shell--six-weeks) .month-grid-cells {
+    grid-template-rows: none !important;
+    grid-auto-rows: minmax(84px, 1fr);
+  }
+}
+
 /* Portrait tablets / phones in "desktop site" mode (~980 CSS px wide, 2000+ px tall): the week rows were sized to their content
    (~59 px), leaving a tiny, squat month. The month is made visibly larger with proportional cells (row height follows the
    viewport width, so the day cells stay close to square) but it is NOT stretched to the viewport height: tall, narrow day
@@ -6351,6 +6362,19 @@ button[aria-busy='true'] {
 .auth-guest { margin-top: 2px; }
 @media (max-width: 520px) {
   .auth-card { max-width: calc(100% - 32px); padding: var(--space-lg); }
+}
+/* A card taller than the viewport must scroll from its top edge: plain flex centering pushes the top (logo, close
+   button) above the scroll origin where it can never be reached. margin:auto centers only while it fits. */
+.auth-screen { align-items: flex-start; }
+.auth-card { margin-block: auto; }
+/* The decorative blobs bleed past the edges on purpose; fixed positioning keeps them out of the scrollable overflow,
+   which otherwise added ~100px of vertical scroll even when the card fits. */
+.auth-blob { position: fixed; }
+/* Short desktop windows (e.g. a maximized browser at 150% OS scaling, ~550 CSS px tall): tighten the card so the
+   whole login fits without scrolling. */
+@media (max-height: 640px) and (min-width: 521px) {
+  .auth-card { gap: 6px; padding: var(--space-md) var(--space-xl); }
+  .auth-logo img { height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .auth-card { transition: none; }
