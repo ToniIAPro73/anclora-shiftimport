@@ -219,7 +219,6 @@ describe('«Mantener actual» in bulk (OD-F4-04, v1)', () => {
     ['more than 50 distinct valid dates', { dates: validDates(KEEP_CURRENT_MAX_DATES + 1) }],
     ['a malformed date', { dates: ['10/11/2026'] }],
     ['another action', { action: 'USE_PROPOSAL' }],
-    ['a blank reason', { reason: '   ' }],
     ['a too long reason', { reason: 'x'.repeat(2001) }],
     ['a missing day token', { dayTokens: {} }],
   ])('rejects %s before touching anything', async (_label, patch) => {
@@ -227,6 +226,15 @@ describe('«Mantener actual» in bulk (OD-F4-04, v1)', () => {
     const error = await reject(apply(makeSql(), tokensOf(dates), patch));
     expect(error.status).toBe(400);
     expect(state.statements).toHaveLength(0);
+  });
+
+  it('applies without a reason (optional since 0052) and records it as NULL', async () => {
+    setDays({ [D1]: pendingDay(D1, 1) });
+    const out = await apply(makeSql(), tokensOf([D1]), { dates: [D1], reason: '   ' });
+    expect(out.summary).toEqual({ requested: 1, applied: 1, failed: 0 });
+    // The fake only captures a reason text: a NULL reason leaves nothing to capture.
+    expect(state.changes).toHaveLength(1);
+    expect(state.changes[0].reason).toBeUndefined();
   });
 
   it('duplicated dates are decided once', async () => {

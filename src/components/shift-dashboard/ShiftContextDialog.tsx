@@ -70,7 +70,7 @@ export function ShiftContextDialog({ isOpen, date, employeeName, incoming, plan,
   const trimmedReason = reason.trim();
   const canConfirm = !busy && operation !== null && availability[operation].allowed
     && (operation === 'ADD' || (effectiveTargetId !== null && plan.validTargetIds.includes(effectiveTargetId)))
-    && trimmedReason.length > 0 && trimmedReason.length <= MAX_REASON;
+    && trimmedReason.length <= MAX_REASON;
 
   const preview = useMemo(
     () => (operation ? previewShiftOperation({ existing: plan.existing, incoming, operation, targetId: effectiveTargetId }) : []),
@@ -221,7 +221,7 @@ export function ShiftContextDialog({ isOpen, date, employeeName, incoming, plan,
               </section>
 
               <div className="shift-context__section">
-                <label htmlFor="shift-context-reason" className="shift-context__label">{t('shiftContext.reasonLabel')} <abbr title={t('shiftContext.required')} aria-hidden="true">*</abbr></label>
+                <label htmlFor="shift-context-reason" className="shift-context__label">{t('shiftContext.reasonLabel')}</label>
                 <textarea
                   id="shift-context-reason"
                   className="field-textarea"
@@ -230,7 +230,6 @@ export function ShiftContextDialog({ isOpen, date, employeeName, incoming, plan,
                   rows={2}
                   placeholder={t('shiftContext.reasonPlaceholder')}
                   onChange={(event) => setReason(event.target.value)}
-                  required
                   data-testid="shift-context-reason"
                 />
               </div>

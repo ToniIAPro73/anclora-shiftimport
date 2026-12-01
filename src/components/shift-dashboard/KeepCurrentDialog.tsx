@@ -66,7 +66,7 @@ export function KeepCurrentDialog({ isOpen, employeeId, dates, onClose, onDone }
 
   const eligible = days.filter((day) => day.eligible);
   const trimmed = reason.trim();
-  const canConfirm = state === 'ready' && eligible.length > 0 && trimmed.length > 0 && trimmed.length <= MAX_REASON;
+  const canConfirm = state === 'ready' && eligible.length > 0 && trimmed.length <= MAX_REASON;
 
   const apply = async () => {
     setState('applying');
@@ -132,7 +132,7 @@ export function KeepCurrentDialog({ isOpen, employeeId, dates, onClose, onDone }
                 </li>
               ))}
             </ul>
-            <label htmlFor="keep-current-reason" className="keep-current__label">{t('reconModal.keepCurrent.reasonLabel')} <abbr title={t('reconModal.keepCurrent.required')} aria-hidden="true">*</abbr></label>
+            <label htmlFor="keep-current-reason" className="keep-current__label">{t('reconModal.keepCurrent.reasonLabel')}</label>
             <textarea
               id="keep-current-reason"
               className="field-textarea"

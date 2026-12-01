@@ -4,7 +4,7 @@ import { AlertTriangle, Lock } from 'lucide-react';
 import { loadDayHistory, reconcileCalendarDayRemote, type RemoteDayHistory } from '../../lib/remote';
 import { ApiError } from '../../lib/session';
 import { useI18n } from '../../lib/use-i18n';
-import { classifyReason, hasSemanticDayChange, normalizeChangeRows, uniqueKeepOptions } from './reconciliation-display';
+import { classifyReason, dayChangeDelta, hasSemanticDayChange, normalizeChangeRows, uniqueKeepOptions } from './reconciliation-display';
 
 interface DayProvenancePanelProps {
   employeeId: string;
@@ -19,24 +19,9 @@ const clock = (value: string | null): string => (value ? String(value).slice(0, 
 /** `2026-08-12` → `12/08` (the vacation range in conflict messages). */
 const dayMonth = (iso?: string | null): string => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '—');
 
-function RowList({ rows, empty, stateLabel }: { rows: Array<{ id?: string | null; shiftType?: string | null; startTime?: string | null; endTime?: string | null }>; empty: string; stateLabel?: string }) {
-  if (rows.length === 0) return <p className="day-history__empty">{empty}</p>;
-  return (
-    <ul className="day-history__rows">
-      {rows.map((row, index) => (
-        <li key={row.id ?? index}>
-          <strong>{row.shiftType || '—'}</strong>
-          {row.startTime && row.endTime ? ` ${clock(row.startTime)}–${clock(row.endTime)}` : ''}
-          {stateLabel && <span className="day-history__state"> · {stateLabel}</span>}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /**
- * Day provenance: current calendar, detected alternatives, chronological
- * change trail and explicit resolution for days awaiting review.
+ * Day provenance: detected alternatives, explicit resolution for days awaiting review and a compact change trail
+ * (newest first, only what each change did). The day's current shifts are listed by the surrounding modal.
  */
 export function DayProvenancePanel({ employeeId, date, canReconcile, canOverrideProtectedAbsence = false, onChanged }: DayProvenancePanelProps) {
   const { t, locale } = useI18n();
@@ -67,14 +52,20 @@ export function DayProvenancePanel({ employeeId, date, canReconcile, canOverride
   const { provenance } = history;
   // Newest first: the latest change is what the user wants to see; the stored trail itself is never rewritten.
   const changes = [...history.changes].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  const supersededRows = history.rows
-    .filter((row) => row.effectiveState === 'SUPERSEDED')
-    .sort((a, b) => Date.parse(b.createdAt ?? '') - Date.parse(a.createdAt ?? '') || 0);
-  const formatWhen = (iso: string) => new Date(iso).toLocaleString(locale === 'en' ? 'en-GB' : 'es-ES');
+  // Short timestamp (dd/mm hh:mm); the full one stays available as a tooltip.
+  const dateLocale = locale === 'en' ? 'en-GB' : 'es-ES';
+  const formatWhen = (iso: string) => new Date(iso).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const formatWhenFull = (iso: string) => new Date(iso).toLocaleString(dateLocale);
   const describe = (list: Array<{ shiftType: string; startTime: string | null; endTime: string | null }>) =>
-    list.length === 0
-      ? '—'
-      : list.map((r) => `${r.shiftType}${r.startTime && r.endTime ? ` ${clock(r.startTime)}–${clock(r.endTime)}` : ''}`).join(' + ');
+    list.map((r) => `${r.shiftType}${r.startTime && r.endTime ? ` ${clock(r.startTime)}–${clock(r.endTime)}` : ''}`).join(' + ');
+  /** Only what the change did: "A → B" when rows were swapped, "+ B" when added, "− A" when removed. */
+  const describeDelta = (before: Parameters<typeof describe>[0], after: Parameters<typeof describe>[0]) => {
+    const { removed, added } = dayChangeDelta(before, after);
+    if (removed.length > 0 && added.length > 0) return `${describe(removed)} → ${describe(added)}`;
+    if (added.length > 0) return `+ ${describe(added)}`;
+    if (removed.length > 0) return `− ${describe(removed)}`;
+    return '';
+  };
 
   const submitReconcile = async (ids: string[] = keepIds) => {
     setSaving(true);
@@ -100,7 +91,7 @@ export function DayProvenancePanel({ employeeId, date, canReconcile, canOverride
     }
   };
 
-  const VISIBLE_CHANGES = 2;
+  const VISIBLE_CHANGES = 3;
   // Semantically unique choices: the same shift state is never offered twice, whatever internal row it comes from.
   const keepOptions = uniqueKeepOptions(provenance.current ?? provenance.effective, provenance.proposed ?? history.rows.filter((row) => row.effectiveState === 'REQUIRES_REVIEW'));
   const lineOf = (row: { shiftType?: string | null; startTime?: string | null; endTime?: string | null }) => `${row.shiftType || '—'}${row.startTime && row.endTime ? ` ${clock(row.startTime)}–${clock(row.endTime)}` : ''}`;
@@ -119,29 +110,32 @@ export function DayProvenancePanel({ employeeId, date, canReconcile, canOverride
         <li key={change.id} data-testid={`day-history-change-${change.id}`} data-semantic-change="false">
           <div className="day-history__change-head">
             <strong>{t('dayHistory.automaticCheck')}</strong>
-            <span>{formatWhen(change.createdAt)}</span>
+            <time dateTime={change.createdAt} title={formatWhenFull(change.createdAt)}>{formatWhen(change.createdAt)}</time>
           </div>
           <div className="day-history__change-reason">{t('dayHistory.noChange')} · {kind === 'text' ? reasonText(change.reason) : t('dayHistory.reasonMatchesCalendar')}</div>
         </li>
       );
     }
+    // The delta is computed directly: the shared semantic check reported "no change" for a plain added shift.
+    const delta = rowsHaveData ? describeDelta(change.before, change.after) : '';
+    const actor = change.actorRole === 'SYSTEM' ? t('dayHistory.systemActor') : (change.actorName ?? '—');
+    const readableReason = change.reason ? reasonText(change.reason) : '';
+    // Who + why on one muted line; the role stays available as a tooltip.
+    const meta = [actor, change.selfChange ? t('dayHistory.selfChange') : '', readableReason ? `${t('dayHistory.reason')}: ${readableReason}` : '']
+      .filter(Boolean).join(' · ');
     return (
-      <li key={change.id} data-testid={`day-history-change-${change.id}`} data-semantic-change={visibleChange ? 'true' : 'false'}>
+      <li key={change.id} data-testid={`day-history-change-${change.id}`} data-semantic-change={visibleChange || delta ? 'true' : 'false'}>
         <div className="day-history__change-head">
           <strong>{t(`dayHistory.changeTypes.${change.changeType}`)}</strong>
-          <span>{formatWhen(change.createdAt)}</span>
+          <time dateTime={change.createdAt} title={formatWhenFull(change.createdAt)}>{formatWhen(change.createdAt)}</time>
         </div>
-        <div className="day-history__change-who">
-          {change.actorRole === 'SYSTEM' ? t('dayHistory.systemActor') : t('dayHistory.byActor', { name: change.actorName ?? '—', role: change.actorRole })}
-          {change.selfChange ? ` · ${t('dayHistory.selfChange')}` : ''}
+        {delta && <div className="day-history__change-diff">{delta}</div>}
+        <div
+          className="day-history__change-who"
+          title={change.actorRole === 'SYSTEM' ? meta : `${t('dayHistory.byActor', { name: actor, role: change.actorRole })}${readableReason ? ` · ${readableReason}` : ''}`}
+        >
+          {meta}
         </div>
-        {rowsHaveData && visibleChange && (
-          <div className="day-history__change-diff">{describe(change.before)} → {describe(change.after)}</div>
-        )}
-        {change.reason && (() => {
-          const readable = reasonText(change.reason);
-          return <div className="day-history__change-reason" title={readable}>{t('dayHistory.reason')}: {readable}</div>;
-        })()}
       </li>
     );
   };
@@ -185,13 +179,13 @@ export function DayProvenancePanel({ employeeId, date, canReconcile, canOverride
               </label>
               <div className="day-history__conflict-actions">
                 <button
-                  type="button" className="eff-button eff-button--primary" disabled={saving || !reason.trim() || !absence?.shiftId}
+                  type="button" className="eff-button eff-button--primary" disabled={saving || !absence?.shiftId}
                   onClick={() => void submitReconcile(absence?.shiftId ? [absence.shiftId] : [])} data-testid="day-history-keep-current"
                 >
                   {t('dayHistory.vacationConflict.keepCurrent')}
                 </button>
                 <button
-                  type="button" className="eff-button" disabled={saving || !reason.trim() || !canOverrideProtectedAbsence || proposalIds.length === 0}
+                  type="button" className="eff-button" disabled={saving || !canOverrideProtectedAbsence || proposalIds.length === 0}
                   aria-describedby={canOverrideProtectedAbsence ? undefined : 'day-history-use-proposal-note'}
                   onClick={() => void submitReconcile(proposalIds)} data-testid="day-history-use-proposal"
                 >
@@ -248,7 +242,7 @@ export function DayProvenancePanel({ employeeId, date, canReconcile, canOverride
               </label>
               {dayChanged && <p role="alert" data-testid="day-changed">{t('dayHistory.dayChanged')}</p>}
               {reconcileError && <p role="alert">{t('dayHistory.reconcileError')}</p>}
-              <button type="button" className="eff-button eff-button--primary day-history__cta" disabled={saving || !reason.trim()} onClick={() => void submitReconcile()}>
+              <button type="button" className="eff-button eff-button--primary day-history__cta" disabled={saving} onClick={() => void submitReconcile()}>
                 {saving ? t('dayHistory.reconciling') : t('dayHistory.reconcile')}
               </button>
             </>
@@ -256,23 +250,7 @@ export function DayProvenancePanel({ employeeId, date, canReconcile, canOverride
         </div>
       )}
 
-      {/* A pending difference is decided in the block above: repeating the same shifts as comparison cards only adds height. */}
-      {!provenance.requiresReview && (
-      <div className="day-history__compare day-history__compare--1" data-testid="day-history-compare">
-        <div className="day-history__card">
-          <h4>{t('dayHistory.effective')}</h4>
-          <RowList rows={provenance.effective} empty={t('dayHistory.noRows')} stateLabel={t('dayHistory.stateEffective')} />
-        </div>
-      </div>
-      )}
-
-      {supersededRows.length > 0 && (
-        <div className="day-history__card" data-testid="day-history-superseded">
-          <h4>{t('dayHistory.superseded')}</h4>
-          <RowList rows={supersededRows} empty={t('dayHistory.noRows')} stateLabel={t('dayHistory.stateSuperseded')} />
-        </div>
-      )}
-
+      {/* The current shifts are already listed by the modal and replaced rows appear in their change: no repeated cards. */}
       <div className="day-history__trail">
         <h4>{t('dayHistory.changes')}</h4>
         {changes.length === 0 ? (

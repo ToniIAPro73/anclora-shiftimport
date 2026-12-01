@@ -35,12 +35,12 @@ const renderPanel = (canReconcile = true) => render(<I18nProvider><DayProvenance
 
 describe('DayProvenancePanel (compact two-column layout pieces)', () => {
   it('shows the decision panel (no redundant comparison) and a compact trail', async () => {
-    loadDayHistory.mockResolvedValue(history());
+    loadDayHistory.mockResolvedValue(history({ changes: [change('c1'), change('c2'), change('c3'), change('c4')] }));
     renderPanel();
     expect(await screen.findByTestId('day-history-pending')).toHaveTextContent('Diferencia pendiente');
     // M4: a pending difference is decided in the block itself; no redundant comparison underneath
     expect(screen.queryByTestId('day-history-compare')).toBeNull();
-    // only the latest two changes are inline; the rest sit behind "Ver 1 más"
+    // only the latest three changes are inline; the rest sit behind "Ver 1 más"
     expect(screen.getByTestId('day-history-change-c1')).toBeInTheDocument();
     expect(screen.getByText('Ver 1 más')).toBeInTheDocument();
     expect(screen.getByText('Jefe de turno (registro legado; no duplica las horas del turno actual)')).toBeInTheDocument();
@@ -176,16 +176,17 @@ describe('pending difference choices (17/09 equivalent)', () => {
     expect(screen.getByTestId('day-history-pending-note')).toHaveTextContent('el calendario actual sí cuentan provisionalmente');
   });
 
-  it('a resolved day shows only the current calendar, without revision numbers', async () => {
+  it('a resolved day shows only its change trail: no repeated calendar card, no revision numbers', async () => {
     loadDayHistory.mockResolvedValue(history({ provenance: {
       requiresReview: false, effective: [row('e', 'Regular', '05:00', '13:00')],
       companyOriginal: [row('o', 'Regular', '04:30', '12:30')], companyCurrent: [row('c', 'Regular', '05:00', '13:00')], revisions: [1, 2], legacyDutyRows: [],
     }, rows: [] }));
     renderPanel();
-    const compare = await screen.findByTestId('day-history-compare');
-    expect(compare).toHaveTextContent('Calendario actual');
-    expect(compare).not.toHaveTextContent('Información anterior');
-    expect(compare).not.toHaveTextContent(/Actualización|Revisión/);
+    const panel = await screen.findByTestId('day-history');
+    expect(screen.queryByTestId('day-history-compare')).toBeNull();
+    expect(panel).not.toHaveTextContent('Calendario actual');
+    expect(panel).not.toHaveTextContent('Información anterior');
+    expect(panel).not.toHaveTextContent(/Actualización|Revisión/);
   });
 });
 
@@ -275,15 +276,14 @@ describe('approved vacation in the day (F3-M06)', () => {
     expect(screen.queryByTestId('day-history-pending')).toBeNull(); // the generic keep-options block does not compete with it
   });
 
-  it('OWNER/ADMIN: "Mantener actual" keeps the vacation row; "Usar propuesta" keeps the proposal rows; both need a reason', async () => {
+  it('OWNER/ADMIN: "Mantener actual" keeps the vacation row; "Usar propuesta" keeps the proposal rows; the reason is optional', async () => {
     loadDayHistory.mockResolvedValue(conflict());
     panel(true, true);
     await screen.findByTestId('day-history-conflict');
-    expect(screen.getByTestId('day-history-keep-current')).toBeDisabled();
-    fireEvent.change(screen.getByTestId('day-history-conflict-reason'), { target: { value: 'Confirmado con el empleado' } });
+    expect(screen.getByTestId('day-history-keep-current')).toBeEnabled();
     fireEvent.click(screen.getByTestId('day-history-use-proposal'));
-    await waitFor(() => expect(reconcile).toHaveBeenCalledWith({ employeeId: 'e1', date: '2026-08-12', keepShiftIds: ['prop'], reason: 'Confirmado con el empleado' }));
-    await waitFor(() => expect(screen.getByTestId('day-history-keep-current')).toBeDisabled()); // the reason is cleared after a decision
+    await waitFor(() => expect(reconcile).toHaveBeenCalledWith({ employeeId: 'e1', date: '2026-08-12', keepShiftIds: ['prop'], reason: '' }));
+    await waitFor(() => expect(screen.getByTestId('day-history-keep-current')).toBeEnabled());
     fireEvent.change(screen.getByTestId('day-history-conflict-reason'), { target: { value: 'Confirmado con el empleado' } });
     fireEvent.click(screen.getByTestId('day-history-keep-current'));
     await waitFor(() => expect(reconcile).toHaveBeenLastCalledWith({ employeeId: 'e1', date: '2026-08-12', keepShiftIds: ['abs'], reason: 'Confirmado con el empleado' }));
@@ -355,13 +355,39 @@ describe('DayProvenancePanel: a replaced day off (REPLACE audit trail)', () => {
     loadDayHistory.mockResolvedValue(replacedDay());
     renderPanel(false);
     await waitFor(() => expect(screen.getByTestId('day-history')).toBeInTheDocument());
-    expect(screen.getByTestId('day-history-compare')).toHaveTextContent('Extras 08:00–15:00');
-    expect(screen.getByTestId('day-history-compare')).toHaveTextContent('Vigente');
-    expect(screen.getByTestId('day-history-superseded')).toHaveTextContent('Libre');
-    expect(screen.getByTestId('day-history-superseded')).toHaveTextContent('Sustituido');
+    // The modal already lists the current shifts and the replaced day off shows in its change: no repeated cards.
+    expect(screen.queryByTestId('day-history-compare')).toBeNull();
+    expect(screen.queryByTestId('day-history-superseded')).toBeNull();
     const trail = screen.getAllByTestId(/^day-history-change-/).map((item) => item.getAttribute('data-testid'));
     expect(trail).toEqual(['day-history-change-new', 'day-history-change-old']);
     expect(screen.getByTestId('day-history-change-new')).toHaveTextContent('Trabajo extraordinario');
     expect(screen.getByTestId('day-history-change-new')).toHaveTextContent('Libre → Extras 08:00–15:00');
+  });
+});
+
+describe('DayProvenancePanel: compact trail shows only what each change did (01/12 case)', () => {
+  const r = (shiftType: string, startTime: string, endTime: string) => ({ shiftType, startTime, endTime });
+  const day = () => ({
+    provenance: { requiresReview: false, effective: [], companyOriginal: [], companyCurrent: [], current: [], proposed: [], countedProvisionally: false, revisions: [], legacyDutyRows: [] },
+    rows: [],
+    changes: [
+      { id: 'extra', changeType: 'ADD_EXTRA', createdAt: '2026-12-01T04:03:14Z', actorRole: 'ADMIN', actorName: 'QA', selfChange: false, reason: 'por decisión de la empresa', before: [r('Regular', '08:00', '15:00')], after: [r('Regular', '08:00', '15:00'), r('Extras', '15:00', '16:00')] },
+      { id: 'type', changeType: 'TYPE_CHANGE', createdAt: '2026-12-01T04:05:15Z', actorRole: 'ADMIN', actorName: 'QA', selfChange: false, reason: null, before: [r('Regular', '08:00', '15:00'), r('Extras', '15:00', '16:00')], after: [r('Extras', '15:00', '16:00'), r('Ausencia', '09:00', '10:00')] },
+      { id: 'add', changeType: 'ADD_SHIFT', createdAt: '2026-12-01T04:05:48Z', actorRole: 'ADMIN', actorName: 'QA', selfChange: false, reason: 'Decisión empresa', before: [r('Ausencia', '09:00', '10:00'), r('Extras', '15:00', '16:00')], after: [r('Ausencia', '09:00', '10:00'), r('Extras', '15:00', '16:00'), r('Regular', '10:00', '15:00')] },
+    ],
+  });
+
+  it('newest first, unchanged shifts omitted, optional reason, all three inline', async () => {
+    loadDayHistory.mockResolvedValue(day());
+    renderPanel(false);
+    await screen.findByTestId('day-history');
+    const ids = screen.getAllByTestId(/^day-history-change-/).map((item) => item.getAttribute('data-testid'));
+    expect(ids).toEqual(['day-history-change-add', 'day-history-change-type', 'day-history-change-extra']);
+    expect(screen.getByTestId('day-history-change-add').querySelector('.day-history__change-diff')).toHaveTextContent('+ Regular 10:00–15:00');
+    expect(screen.getByTestId('day-history-change-type').querySelector('.day-history__change-diff')).toHaveTextContent('Regular 08:00–15:00 → Ausencia 09:00–10:00');
+    expect(screen.getByTestId('day-history-change-extra').querySelector('.day-history__change-diff')).toHaveTextContent('+ Extras 15:00–16:00');
+    expect(screen.getByTestId('day-history-change-type')).not.toHaveTextContent('Motivo');
+    expect(screen.getByTestId('day-history-change-add')).toHaveTextContent('QA · Motivo: Decisión empresa');
+    expect(screen.queryByText(/Ver \d+ más/)).toBeNull();
   });
 });

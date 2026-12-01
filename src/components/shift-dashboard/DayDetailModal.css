@@ -278,8 +278,11 @@
 .day-history__changes { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .day-history__changes li { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border-soft); display: grid; gap: 1px; }
 .day-history__change-head { display: flex; justify-content: space-between; gap: 8px; }
-.day-history__change-head span, .day-history__change-who, .day-history__change-reason { color: var(--text-muted); font-size: 0.76rem; }
-.day-history__change-diff { font-variant-numeric: tabular-nums; }
+.day-history__change-head span, .day-history__change-head time, .day-history__change-who, .day-history__change-reason { color: var(--text-muted); font-size: 0.76rem; }
+.day-history__change-head time { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.day-history__change-diff { font-variant-numeric: tabular-nums; font-size: 0.86rem; }
+/* Who + why share one line; the full text stays in the tooltip. */
+.day-history__change-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .day-history__change-reason { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .day-history__more summary { cursor: pointer; color: var(--color-gold, #d4af37); font-weight: 700; font-size: 0.78rem; margin: 6px 0; }
 

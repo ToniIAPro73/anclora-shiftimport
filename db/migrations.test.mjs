@@ -601,3 +601,16 @@ describe('0051_operational_person_without_access.sql (static)', () => {
     expect(sql).not.toMatch(/DISABLE\s+TRIGGER/i);
   });
 });
+
+describe('0052_calendar_change_optional_reason.sql (static)', () => {
+  const dir = resolve(dirname(fileURLToPath(import.meta.url)), 'migrations');
+  const read = (name) => readFile(resolve(dir, name), 'utf8');
+
+  it('makes the calendar change reason nullable while keeping the 1-2000 bound for a present reason', async () => {
+    const sql = await read('0052_calendar_change_optional_reason.sql');
+    expect(sql).not.toMatch(/^\s*(BEGIN|START\s+TRANSACTION|COMMIT|ROLLBACK)\s*;/im);
+    expect(sql).not.toMatch(/\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE|DELETE\s+FROM|UPDATE\s+\w+\s+SET|INSERT\s+INTO)\b/i);
+    expect(sql).toMatch(/ALTER TABLE calendar_changes ALTER COLUMN reason DROP NOT NULL/);
+    expect(sql).toMatch(/CHECK \(reason IS NULL OR char_length\(btrim\(reason\)\) BETWEEN 1 AND 2000\)/);
+  });
+});

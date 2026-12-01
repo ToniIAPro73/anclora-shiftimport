@@ -383,13 +383,14 @@ export async function applyCalendarChange(sql, ctx, input) {
   const employeeId = String(input?.employeeId ?? '').trim();
   const date = String(input?.date ?? '').trim();
   const changeType = String(input?.changeType ?? '').trim();
-  const reason = String(input?.reason ?? '').trim();
+  // Optional since migration 0052: an empty reason is stored as NULL.
+  const reason = String(input?.reason ?? '').trim() || null;
   if (!employeeId) throw badRequest('employeeId is required', 'EMPLOYEE_REQUIRED');
   if (!DATE_RE.test(date)) throw badRequest('date must be YYYY-MM-DD', 'INVALID_DATE');
   if (!CHANGE_TYPES.includes(changeType) || changeType === 'RECONCILIATION') {
     throw badRequest('Unsupported changeType', 'INVALID_CHANGE_TYPE');
   }
-  if (!reason || reason.length > MAX_REASON) throw badRequest('A reason (1-2000 chars) is required', 'REASON_REQUIRED');
+  if (reason && reason.length > MAX_REASON) throw badRequest('A reason must be at most 2000 chars', 'REASON_TOO_LONG');
   if (ctx.role === 'EMPLOYEE') {
     throw new HttpError(403, 'Employees must submit a change request instead of editing the plan');
   }
@@ -697,9 +698,10 @@ async function assertMayReconcile(sql, ctx, employeeId) {
 export async function reconcileCalendarDay(sql, ctx, input) {
   const employeeId = String(input?.employeeId ?? '').trim();
   const date = String(input?.date ?? '').trim();
-  const reason = String(input?.reason ?? '').trim();
+  // Optional since migration 0052: an empty reason is stored as NULL.
+  const reason = String(input?.reason ?? '').trim() || null;
   if (!employeeId || !DATE_RE.test(date)) throw badRequest('employeeId and date are required', 'INVALID_INPUT');
-  if (!reason || reason.length > MAX_REASON) throw badRequest('A reason (1-2000 chars) is required', 'REASON_REQUIRED');
+  if (reason && reason.length > MAX_REASON) throw badRequest('A reason must be at most 2000 chars', 'REASON_TOO_LONG');
   await assertMayReconcile(sql, ctx, employeeId);
   const keepIds = new Set((Array.isArray(input?.keepShiftIds) ? input.keepShiftIds : []).map(String));
   const dayRows = await loadDayRows(sql, ctx, employeeId, date);
@@ -733,8 +735,9 @@ export async function keepCurrentForDays(sql, ctx, input) {
   if (dates.length < 1 || dates.length > KEEP_CURRENT_MAX_DATES || dates.some((value) => !DATE_RE.test(value))) {
     throw badRequest(`dates must be 1 to ${KEEP_CURRENT_MAX_DATES} distinct YYYY-MM-DD values`, 'INVALID_INPUT');
   }
-  const reason = String(input?.reason ?? '').trim();
-  if (mode === 'apply' && (!reason || reason.length > MAX_REASON)) throw badRequest('A reason (1-2000 chars) is required', 'REASON_REQUIRED');
+  // Optional since migration 0052: an empty reason is stored as NULL.
+  const reason = String(input?.reason ?? '').trim() || null;
+  if (mode === 'apply' && reason && reason.length > MAX_REASON) throw badRequest('A reason must be at most 2000 chars', 'REASON_TOO_LONG');
   const tokens = input?.dayTokens && typeof input.dayTokens === 'object' ? input.dayTokens : {};
   if (mode === 'apply' && dates.some((date) => typeof tokens[date] !== 'string' || !tokens[date])) {
     throw badRequest('dayTokens (from the preview) are required for every date', 'DAY_TOKENS_REQUIRED');

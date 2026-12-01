@@ -39,12 +39,11 @@ describe('ShiftContextDialog', () => {
     const rows = within(screen.getByTestId('shift-context-preview')).getAllByRole('listitem');
     expect(rows.map((row) => row.getAttribute('data-status'))).toEqual(['REPLACED', 'NEW']);
     expect(rows[0].textContent).toContain('Se sustituye');
-    // never writes without a reason and a click
+    // never writes without an explicit click; the reason is optional (0052)
     const confirm = screen.getByTestId('shift-context-confirm') as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
+    expect(confirm.disabled).toBe(false);
     expect(onConfirm).not.toHaveBeenCalled();
     fireEvent.change(screen.getByTestId('shift-context-reason'), { target: { value: 'Trabajo extraordinario' } });
-    expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ operation: 'REPLACE', targetId: 'off', reason: 'Trabajo extraordinario' }));
   });

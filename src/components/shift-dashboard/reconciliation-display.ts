@@ -77,6 +77,25 @@ export const semanticRowKey = (row: { shiftType?: string | null; startTime?: str
   `${String(row.shiftType ?? '').trim().toLowerCase()}|${row.startTime ? String(row.startTime).slice(0, 5) : ''}|${row.endTime ? String(row.endTime).slice(0, 5) : ''}`;
 
 /**
+ * What a change actually did to the day: the rows that left and the rows that arrived, by semantic identity
+ * (unchanged rows, ids and order never count). Duplicates are matched one-to-one.
+ */
+export function dayChangeDelta<R extends { shiftType?: string | null; startTime?: string | null; endTime?: string | null }>(
+  before: readonly R[],
+  after: readonly R[],
+): { removed: R[]; added: R[] } {
+  const pending = after.map((row) => semanticRowKey(row));
+  const removed: R[] = [];
+  for (const row of before) {
+    const index = pending.indexOf(semanticRowKey(row));
+    if (index === -1) removed.push(row);
+    else pending[index] = '\u0000';
+  }
+  const added = after.filter((_row, index) => pending[index] !== '\u0000');
+  return { removed, added };
+}
+
+/**
  * Candidates the administrator can keep for a pending day: semantically unique. Order is the order of first appearance
  * (plan history first, then pending rows); each option carries the id of the row that is actually pending when there is
  * one, so confirming it keeps exactly the row the backend is waiting for a decision on.

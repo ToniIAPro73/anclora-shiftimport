@@ -625,6 +625,8 @@ export const MIGRATION_SENTINELS = {
     Boolean(cat.constraintDefs?.get('organization_audit_events_event_type_check')?.includes('time_off_request.manual_override')),
   '0051_operational_person_without_access.sql': (cat) =>
     cat.routines.has('check_operational_person_link_validity'),
+  '0052_calendar_change_optional_reason.sql': (cat) =>
+    Boolean(cat.constraintDefs?.get('calendar_changes_reason_check')?.includes('IS NULL')),
 };
 
 /**

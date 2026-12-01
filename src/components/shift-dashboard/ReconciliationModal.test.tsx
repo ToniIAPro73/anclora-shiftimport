@@ -215,7 +215,7 @@ describe('ReconciliationModal — bulk «Mantener actual» (F4-M03 / OD-F4-04)',
     expect(screen.queryByTestId('recon-bulk-bar')).toBeNull();
   });
 
-  it('PREVIEWS first (what stays, what is discarded), needs a common reason, applies with the preview tokens and shows each day\u2019s own result', async () => {
+  it('PREVIEWS first (what stays, what is discarded), accepts an optional common reason, applies with the preview tokens and shows each day\u2019s own result', async () => {
     previewKeep.mockResolvedValue([day('2026-01-01'), day('2026-01-02', { eligible: false, code: 'NO_CURRENT_TO_KEEP', keep: [], drop: [] })]);
     applyKeep.mockResolvedValue({ summary: { requested: 1, applied: 1, failed: 0 }, results: [{ date: '2026-01-01', ok: true }] });
     const onResolved = vi.fn();
@@ -227,7 +227,7 @@ describe('ReconciliationModal — bulk «Mantener actual» (F4-M03 / OD-F4-04)',
     expect(applyKeep).not.toHaveBeenCalled();
     expect(screen.getByTestId('keep-current-day-2026-01-01')).toHaveTextContent('Se mantiene');
     expect(screen.getByTestId('keep-current-skip-2026-01-02')).toHaveTextContent('No hay turno actual que mantener');
-    expect(screen.getByTestId('keep-current-confirm')).toBeDisabled(); // no reason yet
+    expect(screen.getByTestId('keep-current-confirm')).toBeEnabled(); // the reason is optional (0052)
     fireEvent.change(screen.getByTestId('keep-current-reason'), { target: { value: 'Se conserva la planificación vigente' } });
     fireEvent.click(screen.getByTestId('keep-current-confirm'));
     await screen.findByTestId('keep-current-results');
