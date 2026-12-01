@@ -622,16 +622,16 @@ describe('db/migrate.mjs Hardened Safety & Reconciliation Tooling', () => {
 
   describe('4. Destination Branch Accreditation & Connection Safety', () => {
 
-    it('fails if targetBranch is not specified (disallows generic connection)', () => {
-      expect(() =>
-        accreditDestinationBranch({
-          connectionString: 'postgresql://neondb_owner:secret@ep-test-123.neon.tech/neondb?sslmode=require',
-          targetBranch: null,
-          projectId: TEST_PROJECT_ID,
-          endpoints: [mockEndpoint],
-          branches: [mockBranch],
-        })
-      ).toThrow(/Target branch must be explicitly specified/);
+    it('accepts a write without targetBranch: the destination is resolved from the connection', () => {
+      const res = accreditDestinationBranch({
+        connectionString: 'postgresql://neondb_owner:secret@ep-test-123.neon.tech/neondb?sslmode=require',
+        targetBranch: null,
+        projectId: TEST_PROJECT_ID,
+        endpoints: [mockEndpoint],
+        branches: [mockBranch],
+      });
+      expect(res.accredited).toBe(true);
+      expect(res.branch.id).toBe('br-ephemeral-123');
     });
 
     it('fails if connection hostname contains -pooler during write operations', () => {
@@ -689,60 +689,18 @@ describe('db/migrate.mjs Hardened Safety & Reconciliation Tooling', () => {
       ).toThrow(/target branch 'br-some-other-branch' does not match resolved branch/);
     });
 
-    it('fails if resolved branch is main and allowMainMigration=false', () => {
-      expect(() =>
-        accreditDestinationBranch({
+    it('migrates the main branch without extra confirmation flags (by alias, by ID or with no target)', () => {
+      for (const targetBranch of [null, 'main', 'br-solitary-thunder-b1hm9low']) {
+        const res = accreditDestinationBranch({
           connectionString: 'postgresql://neondb_owner:secret@ep-main-456.neon.tech/neondb?sslmode=require',
-          targetBranch: 'br-solitary-thunder-b1hm9low',
-          confirmMainBranchId: 'br-solitary-thunder-b1hm9low',
-          allowMainMigration: false,
+          targetBranch,
           projectId: TEST_PROJECT_ID,
           endpoints: [mockMainEndpoint],
           branches: [mockMainBranch],
-        })
-      ).toThrow(/Refusing to apply migrations to production\/main branch 'main'/);
-    });
-
-    it('fails if targetBranch is specified as "main" alias instead of exact branch ID', () => {
-      expect(() =>
-        accreditDestinationBranch({
-          connectionString: 'postgresql://neondb_owner:secret@ep-main-456.neon.tech/neondb?sslmode=require',
-          targetBranch: 'main',
-          confirmMainBranchId: 'br-solitary-thunder-b1hm9low',
-          allowMainMigration: true,
-          projectId: TEST_PROJECT_ID,
-          endpoints: [mockMainEndpoint],
-          branches: [mockMainBranch],
-        })
-      ).toThrow(/target branch must be specified by its exact branch ID/);
-    });
-
-    it('fails if confirmMainBranchId is missing or does not match branch ID', () => {
-      expect(() =>
-        accreditDestinationBranch({
-          connectionString: 'postgresql://neondb_owner:secret@ep-main-456.neon.tech/neondb?sslmode=require',
-          targetBranch: 'br-solitary-thunder-b1hm9low',
-          confirmMainBranchId: null,
-          allowMainMigration: true,
-          projectId: TEST_PROJECT_ID,
-          endpoints: [mockMainEndpoint],
-          branches: [mockMainBranch],
-        })
-      ).toThrow(/requires explicit confirmation flag --confirm-main-branch-id=br-solitary-thunder-b1hm9low/);
-    });
-
-    it('passes for main branch only when allowMainMigration=true, targetBranch=ID, and confirmMainBranchId=ID', () => {
-      const res = accreditDestinationBranch({
-        connectionString: 'postgresql://neondb_owner:secret@ep-main-456.neon.tech/neondb?sslmode=require',
-        targetBranch: 'br-solitary-thunder-b1hm9low',
-        confirmMainBranchId: 'br-solitary-thunder-b1hm9low',
-        allowMainMigration: true,
-        projectId: TEST_PROJECT_ID,
-        endpoints: [mockMainEndpoint],
-        branches: [mockMainBranch],
-      });
-      expect(res.accredited).toBe(true);
-      expect(res.branch.id).toBe('br-solitary-thunder-b1hm9low');
+        });
+        expect(res.accredited).toBe(true);
+        expect(res.branch.id).toBe('br-solitary-thunder-b1hm9low');
+      }
     });
 
     it('passes for accredited ephemeral branch matching by name or id', () => {

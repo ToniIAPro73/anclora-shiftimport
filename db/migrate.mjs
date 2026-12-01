@@ -1,6 +1,6 @@
 // Migration runner & status reporter: manages db/migrations/*.sql in filename order.
 // Usage:
-//   Apply:  node db/migrate.mjs --target-branch=<branch>
+//   Apply:  node db/migrate.mjs [--target-branch=<branch>]  (optional: only checked against the resolved branch)
 //   Status: node db/migrate.mjs --status (strictly read-only)
 //
 // Connection string comes from process.env (DATABASE_URL or POSTGRES_URL).
@@ -1242,10 +1242,8 @@ export function accreditDestinationBranch(
   const {
     connectionString,
     targetBranch = null,
-    confirmMainBranchId = null,
     expectedBranchId = null,
     expectedBranchName = null,
-    allowMainMigration = false,
     projectId = null,
     branchResolver = null,
     neonctlExec = execFileSync,
@@ -1269,13 +1267,6 @@ export function accreditDestinationBranch(
   if (forWrite && hostname.includes('-pooler')) {
     throw new Error(
       `Migration write operations require a direct unpooled connection (DATABASE_URL_UNPOOLED or direct host without '-pooler'). Host '${hostname}' is pooled. Use direct connection.`
-    );
-  }
-
-  // Require explicit branch or target environment selection for migration write operations
-  if (!targetBranch && !expectedBranchId && !expectedBranchName) {
-    throw new Error(
-      'Target branch must be explicitly specified (e.g. --target-branch=<name_or_id> or TARGET_BRANCH env var). Refusing to migrate generic or default target.'
     );
   }
 
@@ -1308,40 +1299,9 @@ export function accreditDestinationBranch(
 
   const branchName = branch.name || '';
   const branchId = branch.id || '';
-  const isDefault = Boolean(branch.default || branch.is_default || branch.primary);
-  const isProtected = Boolean(branch.protected);
-
-  const isMainBranch =
-    branchName === 'main' ||
-    branchId === 'br-solitary-thunder-b1hm9low' ||
-    branchName === 'production' ||
-    branchName === 'preview/production' ||
-    isDefault ||
-    isProtected;
-
-  if (isMainBranch) {
-    if (!allowMainMigration) {
-      throw new Error(
-        `Refusing to apply migrations to production/main branch '${branchName}' (${branchId}) without explicit authorization flag (--allow-main-migration).`
-      );
-    }
-    const target = (targetBranch || '').trim();
-    if (target.toLowerCase() === 'main') {
-      throw new Error(
-        `Refusing to migrate Neon main branch: target branch must be specified by its exact branch ID ('${branchId}'), not the alias 'main'.`
-      );
-    }
-    if (target !== branchId) {
-      throw new Error(
-        `Refusing to migrate Neon main branch: target branch '${targetBranch}' does not match exact main branch ID '${branchId}'.`
-      );
-    }
-    if (confirmMainBranchId !== branchId) {
-      throw new Error(
-        `Refusing to migrate Neon main branch: requires explicit confirmation flag --confirm-main-branch-id=${branchId}.`
-      );
-    }
-  } else if (targetBranch) {
+  // No extra confirmation flags for the main/production branch (removed on request): the destination is still
+  // resolved from the connection and, when a target is given, must match it.
+  if (targetBranch) {
     const target = targetBranch.trim().toLowerCase();
     const matchesId = branchId.toLowerCase() === target;
     const matchesName = branchName.toLowerCase() === target;
@@ -1482,7 +1442,7 @@ async function _executeMigrationsOnClient(
 
 /**
  * Runs migrations forward in filename order with strict safety validations.
- * Accepts ONLY 5 permitted options: connectionString, projectId, targetBranch, allowMainMigration, confirmMainBranchId.
+ * Accepts ONLY 3 permitted options: connectionString, projectId, targetBranch.
  * Rejects any unknown option or injection hook immediately before creating Client or connecting.
  */
 export async function runMigrations(options = {}) {
@@ -1497,8 +1457,6 @@ export async function runMigrations(options = {}) {
     'connectionString',
     'projectId',
     'targetBranch',
-    'allowMainMigration',
-    'confirmMainBranchId',
   ]);
 
   for (const key of Object.keys(options)) {
@@ -1513,8 +1471,6 @@ export async function runMigrations(options = {}) {
     connectionString,
     projectId = null,
     targetBranch = null,
-    confirmMainBranchId = null,
-    allowMainMigration = false,
   } = options;
 
   if (!connectionString) {
@@ -1531,8 +1487,6 @@ export async function runMigrations(options = {}) {
   // 2. Accredit destination branch before connecting
   accreditDestinationBranch(connectionString, {
     targetBranch,
-    confirmMainBranchId,
-    allowMainMigration,
     projectId,
     forWrite: true,
   });
@@ -1559,9 +1513,6 @@ export async function runMigrations(options = {}) {
 
 export async function main(args = process.argv.slice(2), env = process.env) {
   const isStatusMode = args.includes('--status');
-  const allowMainMigration =
-    args.includes('--allow-main-migration') || env.ALLOW_MAIN_MIGRATION === 'true';
-
   let targetBranch = null;
   const targetBranchArg = args.find((a) => a.startsWith('--target-branch='));
   if (targetBranchArg) {
@@ -1570,14 +1521,6 @@ export async function main(args = process.argv.slice(2), env = process.env) {
     targetBranch = env.TARGET_BRANCH;
   } else if (env.MIGRATION_TARGET_BRANCH) {
     targetBranch = env.MIGRATION_TARGET_BRANCH;
-  }
-
-  let confirmMainBranchId = null;
-  const confirmMainArg = args.find((a) => a.startsWith('--confirm-main-branch-id='));
-  if (confirmMainArg) {
-    confirmMainBranchId = confirmMainArg.split('=')[1];
-  } else if (env.CONFIRM_MAIN_BRANCH_ID) {
-    confirmMainBranchId = env.CONFIRM_MAIN_BRANCH_ID;
   }
 
   const projectId = getNeonProjectId(env, args);
@@ -1656,8 +1599,6 @@ export async function main(args = process.argv.slice(2), env = process.env) {
   await runMigrations({
     connectionString,
     targetBranch,
-    confirmMainBranchId,
-    allowMainMigration,
     projectId,
   });
 }
