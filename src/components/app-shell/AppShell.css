@@ -233,7 +233,12 @@
   .app-shell.is-drawer-open .app-shell__sidebar { transform: translateX(0); }
   /* The drawer is a temporary overlay: it never renders the desktop collapsed state (the shell also drops `is-collapsed` here) nor its toggle. */
   .app-shell__collapse { display: none; }
-  .app-shell__sidebar.ac-drawer { padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); overscroll-behavior: contain; }
+  .app-shell__sidebar.ac-drawer {
+    padding-top: calc(20px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    overscroll-behavior: contain;
+  }
   /* Keep the active item's right edge clear of overlay scrollbars (common on
      Android), which do not reserve layout width even with thin styling. */
   .app-shell__nav { padding-right: 10px; }
@@ -244,8 +249,23 @@
   .app-shell .app-shell__mobile-close { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; margin-top: 12px; padding: 8px; border: 0; border-radius: 0; background: transparent; color: var(--text-muted); }
   .app-shell .app-shell__mobile-close:hover { background: transparent; color: var(--text-primary); }
   .app-shell .app-shell__mobile-close:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-  .app-shell__topbar { padding-inline: 16px; }
-  .app-shell__main { padding-inline: 16px; }
+  .app-shell__topbar {
+    position: sticky;
+    top: 0;
+    z-index: var(--layer-sticky, 20);
+    flex: 0 0 auto;
+    min-height: calc(62px + env(safe-area-inset-top, 0px));
+    padding: calc(10px + env(safe-area-inset-top, 0px))
+             max(16px, env(safe-area-inset-right, 0px))
+             10px
+             max(16px, env(safe-area-inset-left, 0px));
+    background: var(--mobile-topbar-bg, var(--toolbar-bg));
+  }
+  .app-shell__topbar:has(.app-shell__user-menu) { position: sticky; z-index: 60; }
+  .app-shell__main {
+    padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px));
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
   .app-shell__main-context .team-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); align-items: end; }
 }
 
@@ -255,7 +275,13 @@
 }
 
 @media (max-width: 560px) {
-  .app-shell__topbar { min-height: 56px; padding: 8px 12px; }
+  .app-shell__topbar {
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
+    padding: calc(8px + env(safe-area-inset-top, 0px))
+             max(12px, env(safe-area-inset-right, 0px))
+             8px
+             max(12px, env(safe-area-inset-left, 0px));
+  }
   .app-shell__topbar-controls { gap: 4px; }
   .app-shell__user-copy { display: none; }
   .app-shell__user-menu.ac-menu__content { min-width: 0; width: max-content; padding: 4px; }
@@ -263,7 +289,12 @@
   .app-shell__user-trigger { padding-right: 4px; }
   .app-shell__context-summary { max-width: min(42vw, 180px); }
   .app-shell__context-summary > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .app-shell__main { padding: 12px 10px 16px; }
+  .app-shell__main {
+    padding: 12px
+             max(10px, env(safe-area-inset-right, 0px))
+             calc(16px + env(safe-area-inset-bottom, 0px))
+             max(10px, env(safe-area-inset-left, 0px));
+  }
   .app-shell__main-context { margin-bottom: 8px; }
   .app-shell__main-context .team-bar { grid-template-columns: 1fr; gap: 8px; padding-bottom: 8px; }
   .calendar-toolbar { gap: 6px; margin-bottom: 6px; }

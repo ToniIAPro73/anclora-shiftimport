@@ -1,6 +1,11 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 
+export const THEME_COLORS: Record<ResolvedTheme, string> = {
+  dark: '#172047',
+  light: '#f4f8ff',
+};
+
 const THEME_STORAGE_KEY = 'anclora_theme_mode';
 export const DEFAULT_THEME_MODE: ThemeMode = 'dark';
 

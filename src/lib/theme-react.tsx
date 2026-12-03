@@ -1,5 +1,5 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react';
-import { loadThemeMode, resolveThemeMode, saveThemeMode, ThemeMode } from './theme';
+import { loadThemeMode, resolveThemeMode, saveThemeMode, THEME_COLORS, ThemeMode } from './theme';
 import { ThemeContext } from './theme-context';
 
 const hasMatchMedia = (): boolean => typeof window !== 'undefined' && typeof window.matchMedia === 'function';
@@ -24,6 +24,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
+    let themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!themeColorMeta) {
+      themeColorMeta = document.createElement('meta');
+      themeColorMeta.name = 'theme-color';
+      document.head.appendChild(themeColorMeta);
+    }
+    themeColorMeta.setAttribute('content', THEME_COLORS[resolvedTheme]);
   }, [resolvedTheme]);
 
   useEffect(() => {

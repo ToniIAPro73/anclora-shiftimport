@@ -1,0 +1,29 @@
+{
+  "name": "Anclora ShiftImport",
+  "short_name": "ShiftImport",
+  "description": "Convierte cuadrantes de trabajo en PDF, imagen o formatos compatibles en un calendario personal estructurado, revisable y exportable.",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f1739",
+  "theme_color": "#172047",
+  "icons": [
+    {
+      "src": "/favicon-32.png",
+      "sizes": "32x32",
+      "type": "image/png"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
