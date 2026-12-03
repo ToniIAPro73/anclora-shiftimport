@@ -14,12 +14,62 @@ import { MonthDayAgenda, type DayAgendaExtras } from './MonthDayAgenda';
 import { useMediaQuery } from '../../lib/use-media-query';
 import { getShiftTypeDefinition } from '../../lib/shift-types';
 import type { DayAnnotation } from '../../lib/remote';
-import { getShiftVisualTokenKey } from '../../lib/shift-visuals';
+import { getShiftVisualTokenKey, type ShiftVisualTokenKey } from '../../lib/shift-visuals';
 import { projectCurrentCalendarRows } from '../../lib/effective-calendar.js';
 
 export const MAX_VISIBLE_DAY_ITEMS = 2;
-/** Compact (≤640px) cells show one dot per effective shift, up to this many, then +N. */
-export const MAX_COMPACT_DOTS = 3;
+/** Compact (<=640px) cells show 1 tall pill (1 shift), 2 stacked pills (2 shifts), or 1 pill + +Nt (>=3 shifts). */
+export const MAX_COMPACT_PILLS = 2;
+
+const COMPACT_TYPE_CODES: Record<'es' | 'en', Record<ShiftVisualTokenKey, string>> = {
+  es: {
+    regular: 'REG',
+    leadership: 'JT',
+    absence: 'AUS',
+    'day-off': 'LIB',
+    vacation: 'VAC',
+    overtime: 'EXT',
+    leave: 'BAJ',
+    custom: 'OTR',
+  },
+  en: {
+    regular: 'REG',
+    leadership: 'SL',
+    absence: 'ABS',
+    'day-off': 'OFF',
+    vacation: 'VAC',
+    overtime: 'OT',
+    leave: 'SICK',
+    custom: 'OTH',
+  },
+};
+
+const COMPACT_ALL_DAY_LABELS: Record<'es' | 'en', Partial<Record<ShiftVisualTokenKey, string>>> = {
+  es: { 'day-off': 'Libre', vacation: 'Vac.', leave: 'Baja' },
+  en: { 'day-off': 'Off', vacation: 'Vac.', leave: 'Sick' },
+};
+
+function formatCompactShiftTimes(startTime: string, endTime: string): string {
+  const start = startTime.trim();
+  const end = endTime.trim();
+  if (start.endsWith(':00') && end.endsWith(':00')) {
+    return `${start.slice(0, 2)}–${end.slice(0, 2)}`;
+  }
+  return start.slice(0, 5);
+}
+
+function getCompactPillCopy(shift: Shift, locale: 'es' | 'en'): { code: string; detail: string; typeId: string; visualKey: ShiftVisualTokenKey } {
+  const typeId = getShiftType(shift);
+  const visualKey = getShiftVisualTokenKey(typeId);
+  const lang = locale === 'en' ? 'en' : 'es';
+  const code = visualKey === 'custom'
+    ? (typeId.trim().slice(0, 3).toUpperCase() || COMPACT_TYPE_CODES[lang].custom)
+    : COMPACT_TYPE_CODES[lang][visualKey];
+  const detail = hasShiftTimes(shift)
+    ? formatCompactShiftTimes(shift.startTime, shift.endTime)
+    : (COMPACT_ALL_DAY_LABELS[lang][visualKey] ?? translateShiftTypeLabel(typeId, locale, typeId).slice(0, 5));
+  return { code, detail, typeId, visualKey };
+}
 
 interface MonthGridProps {
   year: number;
@@ -291,8 +341,9 @@ export const MonthGrid = ({
 
             if (isCompact) {
               const isSelected = iso === selectedAgendaDate;
-              const dots = sortedDayShifts.slice(0, MAX_COMPACT_DOTS);
-              const dotsMore = sortedDayShifts.length - MAX_COMPACT_DOTS;
+              const isOverflow = sortedDayShifts.length > MAX_COMPACT_PILLS;
+              const visibleCompactShifts = isOverflow ? sortedDayShifts.slice(0, 1) : sortedDayShifts;
+              const compactMore = isOverflow ? sortedDayShifts.length - 1 : 0;
               const showWarning = provenanceEnabled && needsReview;
               const showChange = provenanceEnabled && hasChange && !needsReview;
               // Decorative, non-interactive markers (the whole cell stays the single touch target; their meaning is in the cell's aria-label).
@@ -331,12 +382,30 @@ export const MonthGrid = ({
                         {showWarning && <span className="month-day-marker" data-marker="warning" aria-hidden="true"><AlertTriangle size={10} strokeWidth={2.4} /></span>}
                       </span>
                     </span>
-                    <span className="month-day-dots" data-testid={`month-day-dots-${iso}`} data-count={sortedDayShifts.length} data-more={dotsMore > 0 || undefined} aria-hidden="true">
-                      {dots.map((shift) => {
-                        const typeId = getShiftType(shift);
-                        return <span key={shift.id} className="month-dot" data-shift-type={typeId} data-shift-visual={getShiftVisualTokenKey(typeId)} data-draft={shift.isDraft || undefined} />;
+                    <span
+                      className="month-day-pills"
+                      data-testid={`month-day-pills-${iso}`}
+                      data-count={sortedDayShifts.length}
+                      data-more={compactMore > 0 || undefined}
+                      aria-hidden="true"
+                    >
+                      {visibleCompactShifts.map((shift) => {
+                        const { code, detail, typeId, visualKey } = getCompactPillCopy(shift, locale);
+                        const isSingle = sortedDayShifts.length === 1;
+                        return (
+                          <span
+                            key={shift.id}
+                            className={`month-pill${isSingle ? ' month-pill--tall' : ''}`}
+                            data-shift-type={typeId}
+                            data-shift-visual={visualKey}
+                            data-draft={shift.isDraft || undefined}
+                          >
+                            {isSingle && <span className="month-pill__code">{code}</span>}
+                            <span className="month-pill__detail">{detail}</span>
+                          </span>
+                        );
                       })}
-                      {dotsMore > 0 && <span className="month-dot-more">+{dotsMore}</span>}
+                      {compactMore > 0 && <span className="month-pill month-pill--more">+{compactMore}t</span>}
                     </span>
                   </button>
                 </div>

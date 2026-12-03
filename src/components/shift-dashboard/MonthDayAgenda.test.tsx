@@ -71,33 +71,38 @@ describe('compact month (≤640px) — F1-M03', () => {
     expect(onCreateShift).toHaveBeenCalledWith('2026-08-04');
   });
 
-  it('cells carry only the day number and one dot per effective shift: no labels, times or per-cell controls', () => {
+  it('cells carry the day number and Pack A enriched pills: tall code+time for 1 shift, stacked pills for 2, first pill + +Nt for >=3', () => {
     const { container } = renderGrid(true);
     expect(container.querySelectorAll('.month-day-cell .month-shift-badge')).toHaveLength(0);
     expect(container.querySelectorAll('.month-day-cell .month-day-add-button')).toHaveLength(0);
     expect(container.querySelectorAll('.month-day-cell .month-day-history-button')).toHaveLength(0);
-    const dots = (iso: string) => screen.getByTestId(`month-day-dots-${iso}`);
-    expect(dots('2026-08-03').querySelectorAll('.month-dot')).toHaveLength(2);
-    expect(dots('2026-08-04').querySelectorAll('.month-dot')).toHaveLength(1);
-    expect(dots('2026-08-05').querySelectorAll('.month-dot')).toHaveLength(0);
-    // the visible text of a cell is just its number; the full summary stays in the accessible name
-    expect(screen.getByTestId('month-day-select-2026-08-03')).toHaveTextContent(/^3$/);
+    const pills = (iso: string) => screen.getByTestId(`month-day-pills-${iso}`);
+    expect(pills('2026-08-03').querySelectorAll('.month-pill')).toHaveLength(2);
+    expect(pills('2026-08-03')).toHaveTextContent('05–13');
+    expect(pills('2026-08-03')).toHaveTextContent('Libre');
+    expect(pills('2026-08-04').querySelectorAll('.month-pill--tall')).toHaveLength(1);
+    expect(pills('2026-08-04')).toHaveTextContent('REG');
+    expect(pills('2026-08-04')).toHaveTextContent('05–13');
+    expect(pills('2026-08-05').querySelectorAll('.month-pill')).toHaveLength(0);
+    // the full accessible summary stays in the cell aria-label while pills remain aria-hidden
+    expect(pills('2026-08-03')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByTestId('month-day-select-2026-08-03')).toHaveAccessibleName(/2026-08-03: 2 turnos/);
   });
 
-  it('two shifts of the SAME type give two dots of that type, never one', () => {
+  it('two shifts of the SAME type give two stacked pills of that type, never one', () => {
     renderGrid(true, { shifts: [shift('a', '2026-08-06'), shift('b', '2026-08-06', { startTime: '14:00', endTime: '18:00' })] });
-    const dots = screen.getByTestId('month-day-dots-2026-08-06').querySelectorAll('.month-dot');
-    expect(dots).toHaveLength(2);
-    expect([...dots].map((dot) => dot.getAttribute('data-shift-type'))).toEqual(['Regular', 'Regular']);
+    const pills = screen.getByTestId('month-day-pills-2026-08-06').querySelectorAll('.month-pill');
+    expect(pills).toHaveLength(2);
+    expect([...pills].map((pill) => pill.getAttribute('data-shift-type'))).toEqual(['Regular', 'Regular']);
+    expect([...pills].map((pill) => pill.textContent)).toEqual(['05–13', '14–18']);
   });
 
-  it('four or more shifts: three dots and +N; the panel shows three rows and expands with "Ver N más"', () => {
+  it('three or more shifts: first pill and +Nt; the panel shows three rows and expands with "Ver N más"', () => {
     const day = (id: string, start: string) => shift(id, '2026-08-10', { startTime: start, endTime: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00` });
     renderGrid(true, { shifts: [day('a', '05:00'), day('b', '07:00'), day('c', '09:00'), day('d', '11:00'), day('e', '13:00')] });
-    const dots = screen.getByTestId('month-day-dots-2026-08-10');
-    expect(dots.querySelectorAll('.month-dot')).toHaveLength(3);
-    expect(dots.querySelector('.month-dot-more')).toHaveTextContent('+2');
+    const pills = screen.getByTestId('month-day-pills-2026-08-10');
+    expect(pills.querySelectorAll('.month-pill')).toHaveLength(2);
+    expect(pills.querySelector('.month-pill--more')).toHaveTextContent('+4t');
     fireEvent.click(screen.getByTestId('month-day-select-2026-08-10'));
     const agenda = screen.getByTestId('month-day-agenda');
     // the redundant visible counter is gone: the total is the accessible name of the list
@@ -190,13 +195,13 @@ describe('compact month — hotfix: day markers and one-line agenda header', () 
     return render(<I18nProvider><MonthGrid year={2026} month={7} shifts={shifts} annotations={annotations} provenanceEnabled={provenanceEnabled} onEditShift={vi.fn()} onCreateShift={vi.fn()} role="OWNER" /></I18nProvider>);
   };
 
-  it('4 shifts + a REQUIRES_REVIEW row + DCF: three dots and +1, info marker, warning marker, both decorative and non-interactive; selection and today stay independent', () => {
+  it('4 shifts + a REQUIRES_REVIEW row + DCF: first pill and +3t, info marker, warning marker, both decorative and non-interactive; selection and today stay independent', () => {
     const review = shift('r', '2026-08-17', { effectiveState: 'REQUIRES_REVIEW', layer: 'COMPANY_PLAN', startTime: '06:00', endTime: '10:00' });
     renderWith([...render4(), review], [annotation('1', 'DCF', '2026-08-17')]);
     const select = screen.getByTestId('month-day-select-2026-08-17');
-    const dots = screen.getByTestId('month-day-dots-2026-08-17');
-    expect(dots.querySelectorAll('.month-dot')).toHaveLength(3);
-    expect(dots.querySelector('.month-dot-more')).toHaveTextContent('+1'); // 4 effective shifts: the proposal is not a shift
+    const pills = screen.getByTestId('month-day-pills-2026-08-17');
+    expect(pills.querySelectorAll('.month-pill')).toHaveLength(2);
+    expect(pills.querySelector('.month-pill--more')).toHaveTextContent('+3t'); // 4 effective shifts: the proposal is not a shift
     const info = select.querySelector('[data-marker="info"]');
     const warning = select.querySelector('[data-marker="warning"]');
     expect(info).not.toBeNull();
@@ -226,11 +231,11 @@ describe('compact month — hotfix: day markers and one-line agenda header', () 
     expect(select.querySelector('[data-marker="warning"]')).toBeNull();
   });
 
-  it('REQUIRES_REVIEW without any visible change shows the warning marker and counts no dot for the proposal', () => {
+  it('REQUIRES_REVIEW without any visible change shows the warning marker and renders no pill for the proposal', () => {
     renderWith([shift('r', '2026-08-06', { effectiveState: 'REQUIRES_REVIEW', layer: 'COMPANY_PLAN' })]);
     const select = screen.getByTestId('month-day-select-2026-08-06');
     expect(select.querySelector('[data-marker="warning"]')).not.toBeNull();
-    expect(screen.getByTestId('month-day-dots-2026-08-06').querySelectorAll('.month-dot')).toHaveLength(0);
+    expect(screen.getByTestId('month-day-pills-2026-08-06').querySelectorAll('.month-pill')).toHaveLength(0);
   });
 
   it('without provenance (no backend session) neither review nor history markers appear; plain days show none', () => {
@@ -238,12 +243,15 @@ describe('compact month — hotfix: day markers and one-line agenda header', () 
     expect(document.querySelectorAll('[data-marker]')).toHaveLength(0);
   });
 
-  it('exactly three shifts: three dots, no "+N"; four: "+1"', () => {
+  it('two shifts: two pills, no "+Nt"; three: first pill + "+2t"; four: "+3t"', () => {
+    renderWith([...render4().slice(0, 2)]);
+    expect(screen.getByTestId('month-day-pills-2026-08-17').querySelector('.month-pill--more')).toBeNull();
+    cleanup();
     renderWith([...render4().slice(0, 3)]);
-    expect(screen.getByTestId('month-day-dots-2026-08-17').querySelector('.month-dot-more')).toBeNull();
+    expect(screen.getByTestId('month-day-pills-2026-08-17').querySelector('.month-pill--more')).toHaveTextContent('+2t');
     cleanup();
     renderWith(render4());
-    expect(screen.getByTestId('month-day-dots-2026-08-17').querySelector('.month-dot-more')).toHaveTextContent('+1');
+    expect(screen.getByTestId('month-day-pills-2026-08-17').querySelector('.month-pill--more')).toHaveTextContent('+3t');
   });
 
   it('the agenda header is one line: short date, compact Add (full accessible name) and the detail icon; no counter, no footer, accesses right after the rows', () => {
