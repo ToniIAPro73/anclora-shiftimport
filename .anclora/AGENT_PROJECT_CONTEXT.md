@@ -74,6 +74,7 @@ Key local directories and verified documentation paths:
 
 - **Local Seeding**: `SEED_ALLOW_ENV="development"` satisfies the local guard only; seeding writes to Production. Treat local seeding as a Production write.
 - **QA**: reuse the persistent QA identity; never delete it after testing.
+- **Visual/UX review**: guest mode only shows first access. Run `npm run dev`, load `.env.development.local` into the shell process without printing it (`set -a; . ./.env.development.local; set +a`), sign in with `MANUAL_QA_EMAIL`/`MANUAL_QA_PASSWORD` and select the `ShiftImport — QA Mirror` organization to review calendar, history and import with real data. Check desktop (≈1280×550) and mobile (320/390 px); stop the dev server afterwards.
 
 ## 7. Machine-Readable Bootstrap
 
