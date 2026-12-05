@@ -1,5 +1,7 @@
 # Checklist de validación — Cierre de G6 (`heading-order` en calendario compacto y foco/teclado en MonthGrid) (2026-11-09)
 
+> **Instantánea histórica (2026-11-09): no describe el estado actual.** Para el estado vigente usa `git log`/`git status`, `AGENTS.md` y el dossier del Vault (`anclora-vault/20-products/shiftimport/dossier.md`).
+>
 > Este fichero se sobrescribe en cada entrega. El historial queda en Git (las entregas anteriores de la serie G6/MonthGrid constan en `fc94880` y `991deb3`).
 
 **Repositorio:** anclora-shiftimport
