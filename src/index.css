@@ -3782,6 +3782,18 @@ select:disabled {
   font-weight: 600;
 }
 
+/* Long import counts are common in Spanish. Override the legacy button
+   no-wrap rule so the primary action remains fully readable on phones. */
+.import-modal__footer .import-process-button {
+  height: auto;
+  min-width: 0;
+  padding: 10px 12px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 button[aria-busy='true'] {
   cursor: wait !important;
   pointer-events: none;

@@ -93,8 +93,13 @@ test.describe('compact planner (≤640px): Agenda | Tabla | Gestionar', () => {
     const planner = page.getByTestId('weekly-planner');
     await expect(planner).toBeVisible({ timeout: 60_000 });
     const createDraft = page.getByRole('button', { name: 'Crear borrador semanal' });
-    if (!(await page.getByTestId('planner-manage-open').isVisible().catch(() => false)) && await createDraft.isVisible().catch(() => false)) await createDraft.click(); // permitted QA write (QA mirror only)
     const manage = page.getByTestId('planner-manage-open');
+    const empty = planner.locator('.weekly-planner__state--empty');
+    // The planner shell mounts before its remote snapshot arrives. Wait for a
+    // usable state before deciding whether this QA week needs a draft.
+    await expect.poll(async () => await manage.isVisible().catch(() => false)
+      || await createDraft.isVisible().catch(() => false), { timeout: 60_000 }).toBe(true);
+    if (await empty.isVisible()) await createDraft.click(); // permitted QA write (QA mirror only)
     await expect(manage).toBeVisible({ timeout: 60_000 });
     expect((await manage.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     const axe = await new AxeBuilder({ page }).include('[data-testid="weekly-planner"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();

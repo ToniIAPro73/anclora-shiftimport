@@ -12,7 +12,6 @@
  * cancelled the analysis). No base64 payloads are ever logged.
  */
 import { isVlmErrorCode, VlmErrorCode } from '../lib/ingestion-errors';
-import { rasterizeFileForVlm } from './vlm-raster';
 
 export interface VlmEntry {
   date: string;
@@ -101,6 +100,7 @@ async function runVlmAnalysis(file: File, opts: VlmFallbackOptions): Promise<Vlm
 
   let pages;
   try {
+    const { rasterizeFileForVlm } = await import('./vlm-raster');
     pages = await rasterizeFileForVlm(file);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {

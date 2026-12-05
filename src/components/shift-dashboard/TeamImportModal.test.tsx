@@ -38,8 +38,12 @@ vi.mock('../../lib/remote', async (importOriginal) => {
 
 setupLocalStorageMock();
 afterEach(cleanup);
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  // The parser is now loaded on demand, so its Vite worker URL is initialized
+  // after this test module. Restore the Node worker path after that import.
+  await import('../../ingestion/parsers/pdf');
+  GlobalWorkerOptions.workerSrc = require.resolve('pdfjs-dist/legacy/build/pdf.worker.min.mjs');
 });
 
 const mockedDetectTeamRoster = vi.mocked(detectTeamRoster);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, FileText, Loader2, Trash2, Upload, X } from 'lucide-react';
 import { CalendarImportContext, ImportPeriod, ParsedCalendarShift } from '../../lib/import-types';
-import { analyzeDocumentFile, classifyDocument, DocumentAnalysisResult, extractDocumentItems, filterShiftsToContext } from '../../ingestion/parsers/file';
+import { classifyDocument } from '../../ingestion/document-kind';
 import {
   getImportFormatLabel,
   importAcceptAttribute,
@@ -16,7 +16,6 @@ import {
 } from '../../ingestion/diagnostics';
 import { EmployeeSelector } from '../../ingestion/core/row-detection';
 import { detectTeamRoster } from '../../ingestion/team-roster';
-import { detectPdfTeamRoster } from '../../ingestion/pdf-team-import';
 import { PdfTextItem } from '../../ingestion/core/text-items';
 import { loadUserProfile, saveUserProfile } from '../../lib/profile';
 import { createDriftCandidate, getFormatProfileStore, toProfileHintList } from '../../lib/format-profile-store';
@@ -26,7 +25,6 @@ import { Shift } from '../../lib/types';
 import { normalizeShiftTypeLabel } from '../../lib/shifts';
 import { getShiftTypes, getShiftTypeSemantics, shiftTypeCountsAsWork } from '../../lib/shift-types';
 import { translateShiftTypeLabel } from '../../lib/i18n';
-import { parseXlsxTeamWorkbook } from '../../ingestion/adapters/xlsx-workbook';
 import type { ShiftCodeMapping } from '../../ingestion/core/shift-code-profile';
 import { useI18n } from '../../lib/use-i18n';
 import { useEscapeClose } from '../../lib/use-escape-close';
@@ -41,7 +39,7 @@ import { decisionIncludesFuture, deriveEffectiveTemporalSummary, splitImportByOp
 import type { FutureImportDecision } from '../../lib/import-temporal';
 import { FutureImportConsent } from './FutureImportConsent';
 import { SourceIdentityPanel, type ResolvedSourceEmployee } from './SourceIdentityPanel';
-import type { ImportSourceInfo } from '../../ingestion/parsers/file';
+import type { DocumentAnalysisResult, ImportSourceInfo } from '../../ingestion/parsers/file';
 
 export interface SelfImportSummary {
   totalRows: number;
@@ -694,7 +692,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
       const isPdf = target.name.toLowerCase().endsWith('.pdf') || target.type.toLowerCase().includes('pdf');
       try {
         const rosterDetection = isPdf
-          ? await detectPdfTeamRoster(target)
+          ? await import('../../ingestion/pdf-team-import').then(({ detectPdfTeamRoster }) => detectPdfTeamRoster(target))
           : detectTeamRoster(await target.text());
         const employees = rosterDetection?.employees ?? [];
         if (employees.length > 1) {
@@ -771,6 +769,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
         setFormatMemoryWarning('STORE_UNAVAILABLE');
       }
       const profilesHint = toProfileHintList(loadedProfiles);
+      const { analyzeDocumentFile } = await import('../../ingestion/parsers/file');
       const result = await analyzeDocumentFile(target, buildSelector(), profilesHint, effectiveContext, {
         onStage: () => setVlmStage('analyzing'),
         signal: vlmAbort.signal,
@@ -842,7 +841,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
       return;
     }
     let cancelled = false;
-    void extractDocumentItems(file).then((items) => {
+    void import('../../ingestion/parsers/file').then(({ extractDocumentItems }) => extractDocumentItems(file)).then((items) => {
       if (cancelled) {
         return;
       }
@@ -1001,7 +1000,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
           });
         }
       }
-      void parseXlsxTeamWorkbook(file, { styleMappings }).then((wb) => {
+      void import('../../ingestion/adapters/xlsx-workbook').then(({ parseXlsxTeamWorkbook }) => parseXlsxTeamWorkbook(file, { styleMappings })).then((wb) => {
         if (wb.employees[0]?.shifts.length) {
           setParsedShifts(wb.employees[0].shifts.map((s) => ({ ...s, sourceFormat: 'excel' as const })));
         }
@@ -1058,7 +1057,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
 
   // MONTH_MISMATCH recovery: keep the user's selection; anything dated
   // outside it is excluded — never imported cross-month.
-  const handleUseSelectedPeriod = () => {
+  const handleUseSelectedPeriod = async () => {
     if (!analysis) {
       return;
     }
@@ -1066,6 +1065,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
       month: Number.parseInt(selectedPeriod, 10),
       year: Number.parseInt(selectedYear, 10),
     };
+    const { filterShiftsToContext } = await import('../../ingestion/parsers/file');
     const filtered = filterShiftsToContext(analysis.shifts, selected);
     setAnalysis({ ...analysis, shifts: filtered });
     setParsedShifts(filtered);
@@ -1157,6 +1157,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
             });
           }
         }
+        const { parseXlsxTeamWorkbook } = await import('../../ingestion/adapters/xlsx-workbook');
         const wb = await parseXlsxTeamWorkbook(file, { styleMappings });
         if (wb.employees[0]?.shifts.length) {
           shiftsToPersist = wb.employees[0].shifts.map((s) => ({ ...s, sourceFormat: 'excel' as const }));
@@ -2036,7 +2037,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
             disabled={!isAuthenticated || sourceIdentityBlocking || scopeNotReady || (actionableCount === 0 && !selfNotFound && !selfAmbiguous) || loading || diagnosisBlocking || hasUnresolvedColors || confirming || isImporting}
             aria-busy={interactionLocked}
             onClick={() => void handleConfirm()}
-            style={{ width: '100%', height: '48px', fontSize: '1rem', cursor: interactionLocked ? 'wait' : undefined }}
+            style={{ width: '100%', minHeight: '48px', fontSize: '1rem', cursor: interactionLocked ? 'wait' : undefined }}
           >
             <span aria-live="polite" data-import-progress tabIndex={interactionLocked ? -1 : undefined}>
               {interactionLocked ? t('importModal.importing') : isAuthenticated ? t(confirmButtonKey, confirmButtonValues) : t('importModal.authRequired')}

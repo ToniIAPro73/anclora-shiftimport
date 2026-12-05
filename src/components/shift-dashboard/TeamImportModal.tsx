@@ -3,8 +3,7 @@ import { X } from 'lucide-react';
 import { useI18n } from '../../lib/use-i18n';
 import type { PlanId } from '../../lib/plans';
 import { detectTeamRoster, DetectedTeamEmployee } from '../../ingestion/team-roster';
-import { detectPdfTeamRoster } from '../../ingestion/pdf-team-import';
-import { parseXlsxTeamWorkbook, SheetSummary } from '../../ingestion/adapters/xlsx-workbook';
+import type { SheetSummary } from '../../ingestion/adapters/xlsx-workbook';
 import { parseJsonTeamRoster } from '../../ingestion/adapters/json-adapter';
 import { parseXmlTeamRoster } from '../../ingestion/adapters/xml-adapter';
 import { RowDiagnostic } from '../../ingestion/adapters/structured-rows';
@@ -37,7 +36,7 @@ import { canUseFeature } from '../../lib/plans';
 import { SearchableSelect } from '../ui/SearchableSelect';
 import { detectImportFlow } from '../../ingestion/import-dispatcher';
 import { fingerprintFile } from '../../lib/file-fingerprint';
-import { analyzeDocumentFile, DocumentAnalysisResult, extractDocumentItems } from '../../ingestion/parsers/file';
+import type { DocumentAnalysisResult } from '../../ingestion/parsers/file';
 import { buildImportDiagnosis, diagnosisFromError, ImportDiagnosis } from '../../ingestion/diagnostics';
 import { analyzeItemsForImport, ItemAnalysis } from '../../ingestion/analysis';
 import { EmployeeSelector } from '../../ingestion/core/row-detection';
@@ -335,6 +334,7 @@ export const TeamImportModal = ({
     setFallbackAssistantSession(null);
     setLoading(true);
     try {
+      const { analyzeDocumentFile } = await import('../../ingestion/parsers/file');
       const result = await analyzeDocumentFile(file, WILDCARD_SELECTOR, undefined, undefined, {});
       const diagnosis = buildImportDiagnosis(result);
       setFallbackResult(result);
@@ -342,6 +342,7 @@ export const TeamImportModal = ({
 
       if (diagnosis.recovery.eligible && diagnosis.recovery.strategy === 'answer-question' && result.questions.length > 0) {
         try {
+          const { extractDocumentItems } = await import('../../ingestion/parsers/file');
           const items = await extractDocumentItems(file);
           setFallbackAssistantSession({
             items,
@@ -441,11 +442,11 @@ export const TeamImportModal = ({
 
       if (isPdf) {
         format = 'pdf';
-        detection = await detectPdfTeamRoster(file);
+        detection = await import('../../ingestion/pdf-team-import').then(({ detectPdfTeamRoster }) => detectPdfTeamRoster(file));
       } else if (isXlsx) {
         format = 'xlsx';
         try {
-          const workbook = await parseXlsxTeamWorkbook(file);
+          const workbook = await import('../../ingestion/adapters/xlsx-workbook').then(({ parseXlsxTeamWorkbook }) => parseXlsxTeamWorkbook(file));
           detection = workbook;
           setSheetSummaries(workbook.sheets);
         } catch (err) {

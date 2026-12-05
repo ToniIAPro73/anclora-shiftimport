@@ -102,7 +102,6 @@ import { LanguageToggle } from './components/ui/LanguageToggle';
 import { ImportPeriod } from './lib/import-types';
 import type { DetectedTeamEmployee } from './ingestion/team-roster';
 import { normalizeText } from './ingestion/core/normalize';
-import { parseTrypCalendarExport } from './ingestion/adapters/tryp-calendar-export';
 import { loadFormatProfiles } from './lib/format-profiles';
 import { getFormatProfileStore } from './lib/format-profile-store';
 import { translateShiftTypeLabel } from './lib/i18n';
@@ -3040,7 +3039,9 @@ function App() {
             // The DOCUMENT defines who is imported; the employee selected in the dashboard only filters what is being viewed.
             // TRYP individual exports carry the source system's payroll code (an ALIAS, never the canonical id): the server
             // resolves it (alias -> canonical id -> unique exact name) and the identity panel confirms it explicitly.
-            const trypExport = await parseTrypCalendarExport(file).catch(() => null);
+            const trypExport = await import('./ingestion/adapters/tryp-calendar-export')
+              .then(({ parseTrypCalendarExport }) => parseTrypCalendarExport(file))
+              .catch(() => null);
             if (trypExport?.sourceIdentifier) {
               const verdict = await resolveSourceIdentity({
                 sourceSystem: trypExport.sourceSystem,

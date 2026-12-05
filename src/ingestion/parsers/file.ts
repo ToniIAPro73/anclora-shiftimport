@@ -14,6 +14,8 @@
  * PDF implementation. Capability metadata lives in ../formats.ts.
  */
 import { CalendarImportContext, ImportAnnotation, ParsedCalendarShift } from '../../lib/import-types';
+import { classifyDocument } from '../document-kind';
+import type { DocumentKind } from '../document-kind';
 import { IngestionError, VlmErrorCode } from '../../lib/ingestion-errors';
 import { computeImportResult, ImportResult, QualitySignals } from '../../lib/import-quality';
 import { UserFormatProfile } from '../../lib/format-profiles';
@@ -51,39 +53,11 @@ import type { SourceKind } from '../source-kind';
 // tabular assistant fallback); re-exported here for API compatibility.
 export { ROSTER_HEADER_ALIASES };
 
-export type DocumentKind = 'pdf' | 'image' | 'excel' | 'csv' | 'text' | 'unknown';
-
 // Text files are intentionally NOT a supported import kind: a .txt roster is
 // rejected as UNSUPPORTED_FORMAT (corpus GN-05). CSV is the supported
-// tabular text format.
-const KIND_BY_EXTENSION: Record<string, DocumentKind> = {
-  pdf: 'pdf',
-  png: 'image',
-  jpg: 'image',
-  jpeg: 'image',
-  webp: 'image',
-  xlsx: 'excel',
-  xls: 'excel',
-  csv: 'csv',
-};
-
-export function classifyDocument(file: File): DocumentKind {
-  const name = file.name.toLowerCase();
-  const dot = name.lastIndexOf('.');
-  const extension = dot >= 0 ? name.slice(dot + 1) : '';
-  const byExtension = KIND_BY_EXTENSION[extension];
-  if (byExtension) {
-    return byExtension;
-  }
-
-  const mime = file.type.toLowerCase();
-  if (mime.startsWith('image/')) return 'image';
-  if (mime.includes('pdf')) return 'pdf';
-  if (mime.includes('spreadsheet') || mime.includes('excel')) return 'excel';
-  if (mime.includes('csv')) return 'csv';
-  if (mime.startsWith('text/')) return 'text';
-  return 'unknown';
-}
+// tabular text format. Keep the public parser-module export for callers/tests.
+export { classifyDocument } from '../document-kind';
+export type { DocumentKind } from '../document-kind';
 
 /** Marker column at x=40; data columns spaced by 100 starting at x=140. */
 const MARKER_X = 40;
