@@ -19,11 +19,14 @@ test.skip(({ viewport }) => (viewport?.width ?? 0) !== 390, 'phone layout only (
 async function openCalendar(page: Page) {
   await page.clock.setFixedTime(FIXED_NOW);
   await page.goto('/app');
-  // Pin the data: same QA employee every run (fixture "Empleado QA 004", Dec 2026 = 3 shifts).
+  // Pin the data: the pilot employee (ID 84881) of the QA mirror, a pseudonymised copy of the real org. The clock is
+  // fixed in Dec 2026, so the month shown has 1-, 2- and 3+-shift days and LIB days.
   const filter = page.getByTestId('calendar-employee-filter');
   await filter.getByRole('combobox').or(filter.getByRole('button')).first().click();
-  await page.getByRole('option', { name: /Empleado QA 004/ }).first().click();
-  await expect(filter).toContainText('Empleado QA 004');
+  await page.getByPlaceholder('Buscar empleado…').fill('84881');
+  await page.getByRole('option', { name: /ID 84881/ }).first().click();
+  await expect(filter).toContainText('84881');
+  await expect(page.getByText(/^[1-9]\d* turnos$/)).toBeVisible({ timeout: 60_000 }); // shifts loaded (not the transient "0 turnos")
   const root = page.locator('.month-grid-root');
   await expect(root).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.month-day-cell').first()).toBeVisible();
@@ -74,7 +77,7 @@ test.describe('compact month calendar 390x844', () => {
     await expect(page).toHaveScreenshot('calendar-mobile-390x844.png', {
       animations: 'disabled',
       caret: 'hide',
-      maxDiffPixelRatio: 0.01,
+      maxDiffPixelRatio: 0.002,
       fullPage: false, // real viewport, never full-page
     });
   });

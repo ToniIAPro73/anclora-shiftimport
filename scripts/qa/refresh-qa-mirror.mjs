@@ -265,6 +265,7 @@ const WIPE_ORDER = [
   ['import_reversions', 'organization_id = $1'],
   ['employee_annual_targets', 'organization_id = $1'],
   ['employee_worktime_targets', 'organization_id = $1'],
+  ['employee_area_periods', 'organization_id = $1'], // references areas (deferred FK): must go before them
   ['employees', 'organization_id = $1'],
   ['format_profiles', 'organization_id = $1'],
   ['areas', 'organization_id = $1'],
