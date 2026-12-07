@@ -43,7 +43,7 @@
 - Fechas ISO `YYYY-MM-DD`; horas `HH:mm`.
 - La app muestra meses 0-indexados internamente y días ISO en la UI/datos.
 - La importación nunca escribe directamente en almacenamiento: preview editable primero.
-- Ramas Git: `development` (trabajo diario), `staging`, `production`, `main`; todas usan Neon `main`. La promoción requiere autorización explícita del responsable de la entrega.
+- Ramas Git: `development` (trabajo diario), `staging`, `production`, `main`; todas usan Neon `main`. Entrega continua (D-2026-0066): el trabajo terminado y validado se publica, promociona (`development → staging → production → main`), despliega, comprueba y sincroniza sin pedir confirmación, salvo restricción expresa del propietario.
 - Commits semánticos pequeños; staging explícito (nunca `git add .`).
 
 ## Reglas para cambios
