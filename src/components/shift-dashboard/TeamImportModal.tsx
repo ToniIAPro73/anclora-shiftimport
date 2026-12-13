@@ -34,6 +34,7 @@ import { PlanGateNotice } from './UpgradePrompt';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { canUseFeature } from '../../lib/plans';
 import { SearchableSelect } from '../ui/SearchableSelect';
+import { classifyDocument } from '../../ingestion/document-kind';
 import { detectImportFlow } from '../../ingestion/import-dispatcher';
 import { fingerprintFile } from '../../lib/file-fingerprint';
 import type { DocumentAnalysisResult } from '../../ingestion/parsers/file';
@@ -76,6 +77,8 @@ interface TeamImportModalProps {
   allowAreaChoice?: boolean;
   /** Automatic dispatcher handoff for a workbook containing one employee. */
   onSingleEmployeeDetected?: (file: File, employee: DetectedTeamEmployee) => void | Promise<void>;
+  riuImageEmployeeName?: string;
+  onRiuImage?: (file: File) => void;
   isImporting?: boolean;
   onImportStateChange?: (importing: boolean) => void;
 }
@@ -167,6 +170,8 @@ export const TeamImportModal = ({
   currentAreaId = null,
   allowAreaChoice = false,
   onSingleEmployeeDetected,
+  riuImageEmployeeName,
+  onRiuImage,
   isImporting = false,
   onImportStateChange,
 }: TeamImportModalProps) => {
@@ -420,6 +425,10 @@ export const TeamImportModal = ({
   };
 
   const handleFile = async (file: File) => {
+    if (classifyDocument(file) === 'image' && onRiuImage) {
+      onRiuImage(file);
+      return;
+    }
     setSourceFile(file);
     fallbackFileRef.current = file;
     setError('');
@@ -1016,11 +1025,15 @@ export const TeamImportModal = ({
               </p>
             )}
             <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.88rem' }}>{t('teamImport.uploadHint')}</p>
+            {riuImageEmployeeName && (
+              <p style={{ margin: 0 }}>{t('teamImport.riuImageHint', { name: riuImageEmployeeName })}</p>
+            )}
             <label className="btn-gold" aria-disabled={interactionLocked || loading} style={{ padding: '12px 18px', fontWeight: 800, textAlign: 'center', cursor: interactionLocked || loading ? 'not-allowed' : 'pointer' }}>
               {loading ? t('teamImport.matching') : t('teamImport.chooseFile')}
               <input
                 type="file"
-                accept=".csv,text/csv,.pdf,application/pdf,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.json,application/json,.xml,application/xml,text/xml"
+                accept={'.csv,text/csv,.pdf,application/pdf,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.json,application/json,.xml,application/xml,text/xml' +
+                  (onRiuImage ? ',.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp' : '')}
                 style={{ display: 'none' }}
                 disabled={loading}
                 onChange={(event) => {

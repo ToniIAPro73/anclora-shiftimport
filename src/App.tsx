@@ -316,7 +316,7 @@ function App() {
   const [onboardingFile, setOnboardingFile] = useState<File | null>(null);
   // Team import is a planning capability (OWNER / ADMIN / PLANNER), not an administrative one; employee creation inside it stays admin-only.
   const canImportPlanning = session?.role === 'OWNER' || session?.role === 'ADMIN' || session?.role === 'PLANNER';
-  const [adminIndividualImport, setAdminIndividualImport] = useState<{ file: File; employee: DetectedTeamEmployee; employeeId: string | null } | null>(null);
+  const [adminIndividualImport, setAdminIndividualImport] = useState<{ file: File; employee: DetectedTeamEmployee; employeeId: string | null; riuImageAreaId?: string } | null>(null);
   const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
   const [draftShiftDate, setDraftShiftDate] = useState<string | null>(null);
   const [pendingWholeDayOverride, setPendingWholeDayOverride] = useState<{ shift: Shift; fullDayType: string } | null>(null);
@@ -2279,6 +2279,11 @@ function App() {
   const viewedEmployee = session?.role === 'EMPLOYEE'
     ? selfEmployee
     : employees.find((employee) => employee.id === selectedEmployeeId) ?? null;
+  const riuArea = activeOrganizationName.trim().toLowerCase() === 'mindata-riu'
+    ? activeAreas.find((area) => area.code?.trim().toUpperCase() === 'RIU')
+    : undefined;
+  const riuImageEmployee = riuArea && viewedEmployee?.status === 'active'
+    && viewedEmployee.areaId === riuArea.id ? viewedEmployee : null;
   const viewedEmployeeArea = viewedEmployee?.areaId
     ? activeAreas.find((area) => area.id === viewedEmployee.areaId) ?? null
     : null;
@@ -3012,6 +3017,8 @@ function App() {
           lockedEmployeeId={session?.employeeId ?? null}
           userId={session?.user.id ?? null}
           organizationId={session?.organizationId ?? null}
+          riuImageAreaId={session?.role === 'EMPLOYEE' && riuImageEmployee
+            ? riuArea?.id : adminIndividualImport?.riuImageAreaId}
           isAuthenticated={Boolean(session)}
           areas={activeAreas}
           currentAreaId={effectiveAreaId}
@@ -3035,6 +3042,18 @@ function App() {
           areas={activeAreas}
           currentAreaId={effectiveAreaId}
           allowAreaChoice={isAdminRole(session.role)}
+          riuImageEmployeeName={riuImageEmployee?.name}
+          onRiuImage={riuImageEmployee ? (file) => setAdminIndividualImport({
+            file,
+            employee: {
+              key: riuImageEmployee.id,
+              name: riuImageEmployee.name,
+              externalEmployeeId: riuImageEmployee.externalEmployeeId ?? '',
+              shifts: [],
+            },
+            employeeId: riuImageEmployee.id,
+            riuImageAreaId: riuArea?.id,
+          }) : undefined}
           onSingleEmployeeDetected={async (file, employee) => {
             // The DOCUMENT defines who is imported; the employee selected in the dashboard only filters what is being viewed.
             // TRYP individual exports carry the source system's payroll code (an ALIAS, never the canonical id): the server

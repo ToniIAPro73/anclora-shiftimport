@@ -159,4 +159,10 @@ Regla AOS: ShiftImport es source of truth de sus profiles/bindings/ingestion-sta
 - Valores concretos de umbrales (salir del corpus, configurables).
 - ~~Política de `resetOrganization` sobre areas/profiles/bindings (¿dato operativo o configuración? — decidir con evidencia cuando existan las tablas y actualizar su docstring).~~ **RESUELTO (Format Memory v1)**: `format_profiles`, igual que `areas`, es configuración organizativa y sobrevive a `resetOrganization` — decisión documentada en `sdd/features/format-memory-v1/01_TECHNICAL_DESIGN.md` y reflejada en el docstring de `resetOrganization` (`api/_lib/data.js`). Bindings área↔perfil (M:N) siguen sin existir, pendiente de Phase 3.
 - `employees.area_id` (pertenencia de empleado a área) — fase posterior, no necesario para bindings.
-- Imágenes (PNG/JPG): hoy PARTIAL; bajo el nuevo contrato quedan fuera de los formatos oficiales — decidir si se mantienen como "no oficial/best-effort" o se retiran del accept.
+- Las imágenes genéricas siguen usando el flujo parcial de OCR. Para Mindata-RIU, el cuadrante bimestral del área RIU tiene un adaptador específico de imagen que genera tramos en el navegador y utiliza la previsualización y confirmación de Safe Import.
+
+### Cuadrante de imagen de Mindata-RIU
+
+En RIU, selecciona el empleado de destino, abre Importar y elige una captura completa del cuadrante. Indica el nombre tal como figura en la imagen y comprueba el año si la cabecera no lo indica. Revisa los tramos generados y confirma con el flujo habitual. Cada día de trabajo produce dos tramos. La marca X determina la guardia y activa el horario de ocho horas en los demás laborables de esa semana. El adaptador excluye fines de semana y columnas verdes de cierre. Fuera de una semana de guardia aplica el horario habitual de lunes a jueves y el horario reducido de viernes.
+
+Guarda los originales y los Excel de consulta en `cuadrantes/riu/` dentro de tu copia local. Git excluye los archivos de esa carpeta.

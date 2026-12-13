@@ -25,7 +25,7 @@ const target = describeDatabase(dev.DATABASE_URL_UNPOOLED || dev.DATABASE_URL); 
 const overlay = mkdtempSync(path.join(os.tmpdir(), 'qa-runtime-'));
 // Real copy of the sources (vite refuses files reached through symlinks outside its root);
 // only node_modules is linked. No .env*, .git, tests or docs are copied.
-const RSYNC_ARGS = ['-a', '--delete', '--exclude=node_modules', '--exclude=.env*', '--exclude=.git', '--exclude=.vercel', '--exclude=dist', '--exclude=qa', '--exclude=docs', '--exclude=tmp', '--exclude=sdd', '--exclude=test-data', '--exclude=.DS_Store'];
+const RSYNC_ARGS = ['-a', '--delete', '--exclude=node_modules', '--exclude=.env*', '--exclude=.git', '--exclude=.vercel', '--exclude=dist', '--exclude=qa', '--exclude=cuadrantes', '--exclude=docs', '--exclude=tmp', '--exclude=sdd', '--exclude=test-data', '--exclude=.DS_Store'];
 const sync = () => execFileSync('rsync', [...RSYNC_ARGS, `${ROOT}/`, `${overlay}/`], { stdio: 'ignore' });
 sync();
 symlinkSync(path.join(ROOT, 'node_modules'), path.join(overlay, 'node_modules'));
@@ -33,7 +33,7 @@ symlinkSync(path.join(ROOT, 'node_modules'), path.join(overlay, 'node_modules'))
 let timer = null;
 let apiChanged = false;
 const watcher = watch(ROOT, { recursive: true }, (_event, file) => {
-  if (!file || /^(node_modules|\.git|\.vercel|dist|qa|docs|tmp)(\/|$)|(^|\/)\.env/.test(file)) return;
+  if (!file || /^(node_modules|\.git|\.vercel|dist|qa|cuadrantes|docs|tmp)(\/|$)|(^|\/)\.env/.test(file)) return;
   // The adapter imports handlers once: restart it when server code changes.
   if (/^(api|db)\//.test(file)) apiChanged = true;
   clearTimeout(timer);

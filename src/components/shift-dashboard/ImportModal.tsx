@@ -90,6 +90,7 @@ interface ImportModalProps {
   /** Active organization (null = guest): selects local vs organization-scoped
    * format-profile persistence. See src/lib/format-profile-store.ts. */
   organizationId?: string | null;
+  riuImageAreaId?: string;
   /** Active areas of the org (empty for guests / area-less orgs → no area UI). */
   areas?: RemoteArea[];
   /** Area context inherited from the dashboard (null = whole company). */
@@ -322,7 +323,7 @@ function ModalSelect({
   );
 }
 
-export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, existingShifts: dashboardShifts = [], loadEmployeeShifts, initialFile = null, employeePreset = null, identityLocked = false, canAssociateIdentity = false, employeeTargetFixed = false, lockedEmployeeId = null, userId = null, organizationId = null, areas = [], currentAreaId = null, allowAreaChoice = false, isImporting = false, onImportStateChange, isAuthenticated = true }: ImportModalProps) => {
+export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, existingShifts: dashboardShifts = [], loadEmployeeShifts, initialFile = null, employeePreset = null, identityLocked = false, canAssociateIdentity = false, employeeTargetFixed = false, lockedEmployeeId = null, userId = null, organizationId = null, riuImageAreaId, areas = [], currentAreaId = null, allowAreaChoice = false, isImporting = false, onImportStateChange, isAuthenticated = true }: ImportModalProps) => {
   const { locale, t, tl } = useI18n();
   const formatProfileStore = useMemo(() => getFormatProfileStore(organizationId), [organizationId]);
   const monthOptions = tl('calendar.months');
@@ -349,6 +350,10 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
   const [selectedMonth, setSelectedMonth] = useState(String(initialContext.month));
   const [selectedYear, setSelectedYear] = useState(String(initialContext.year));
   const [selectedPeriod, setSelectedPeriod] = useState(String(initialContext.month));
+  const [riuSourceName, setRiuSourceName] = useState('');
+  const [riuImageError, setRiuImageError] = useState(false);
+  const isRiuImage = Boolean(riuImageAreaId && file && classifyDocument(file) === 'image');
+
   // Area the import will be registered under: inherited from the dashboard
   // context, re-targetable only when allowAreaChoice (ADMIN, 2+ areas).
   const [importAreaId, setImportAreaId] = useState<string | null>(currentAreaId);
@@ -664,6 +669,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
 
   const runAnalysis = useCallback(async (target: File, contextOverride?: CalendarImportContext, xlsxStyleMappings?: Map<string, import('../../ingestion/core/shift-code-profile').ShiftCodeMapping>) => {
     setLoading(true);
+    setRiuImageError(false);
     setErrorDiagnosis(null);
     setAuthError(false);
     setSelfNotFound(false);
@@ -688,7 +694,9 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
     // it finds more than one person, filter to the account's own employee
     // before anything reaches the preview UI. A non-roster document (the
     // common case: a personal-only file) falls through unchanged below.
-    if (identityLocked) {
+    const riuImage = Boolean(riuImageAreaId && classifyDocument(target) === 'image');
+    if (riuImage) setParsedShifts([]);
+    if (identityLocked && !riuImage) {
       const isPdf = target.name.toLowerCase().endsWith('.pdf') || target.type.toLowerCase().includes('pdf');
       try {
         const rosterDetection = isPdf
@@ -754,26 +762,42 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
     vlmAbortRef.current = vlmAbort;
     setVlmStage(null);
     try {
-      // Organization-scoped reuse: the hint list comes from the session
-      // store (remote for authenticated sessions, local for guests) instead
-      // of analysis.ts reading localStorage itself — a remote-fetch failure
-      // degrades to "no hint" (still analyzes, just without silent reuse for
-      // this one attempt) rather than blocking the import. The failure is
-      // still observed (distinct from "the org legitimately has zero saved
-      // formats") so it never disappears silently — section 16.
-      let loadedProfiles: Awaited<ReturnType<typeof formatProfileStore.list>> = [];
-      try {
-        loadedProfiles = await formatProfileStore.list();
-      } catch (listError) {
-        console.error('[ImportModal] Format Memory: profile store unavailable', listError);
-        setFormatMemoryWarning('STORE_UNAVAILABLE');
+      let result: DocumentAnalysisResult;
+      if (riuImage) {
+        try {
+          const { analyzeRiuImage } = await import('../../ingestion/adapters/riu-image');
+          const { shifts, periods } = await analyzeRiuImage(target, riuSourceName, effectiveContext);
+          result = {
+            kind: 'image', context: effectiveContext, shifts, coveredPeriods: periods,
+            quality: { state: 'REVIEW', confidence: 1, warnings: [], shifts },
+            structure: null, questions: [],
+          };
+        } catch {
+          if (!vlmAbort.signal.aborted) setRiuImageError(true);
+          return;
+        }
+      } else {
+        // Organization-scoped reuse: the hint list comes from the session
+        // store (remote for authenticated sessions, local for guests) instead
+        // of analysis.ts reading localStorage itself — a remote-fetch failure
+        // degrades to "no hint" (still analyzes, just without silent reuse for
+        // this one attempt) rather than blocking the import. The failure is
+        // still observed (distinct from "the org legitimately has zero saved
+        // formats") so it never disappears silently — section 16.
+        let loadedProfiles: Awaited<ReturnType<typeof formatProfileStore.list>> = [];
+        try {
+          loadedProfiles = await formatProfileStore.list();
+        } catch (listError) {
+          console.error('[ImportModal] Format Memory: profile store unavailable', listError);
+          setFormatMemoryWarning('STORE_UNAVAILABLE');
+        }
+        const profilesHint = toProfileHintList(loadedProfiles);
+        const { analyzeDocumentFile } = await import('../../ingestion/parsers/file');
+        result = await analyzeDocumentFile(target, buildSelector(), profilesHint, effectiveContext, {
+          onStage: () => setVlmStage('analyzing'),
+          signal: vlmAbort.signal,
+        }, { styleMappings: xlsxStyleMappings });
       }
-      const profilesHint = toProfileHintList(loadedProfiles);
-      const { analyzeDocumentFile } = await import('../../ingestion/parsers/file');
-      const result = await analyzeDocumentFile(target, buildSelector(), profilesHint, effectiveContext, {
-        onStage: () => setVlmStage('analyzing'),
-        signal: vlmAbort.signal,
-      }, { styleMappings: xlsxStyleMappings });
       if (vlmAbort.signal.aborted) {
         return; // reset/closed while analyzing: leave the cleared state alone
       }
@@ -807,12 +831,14 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
       setLoading(false);
       setVlmStage(null);
     }
-  }, [buildSelector, selectedPeriod, selectedYear, initialContext.month, identityLocked, employeePreset, formatProfileStore]);
+  }, [buildSelector, selectedPeriod, selectedYear, initialContext.month, identityLocked, employeePreset, formatProfileStore, riuImageAreaId, riuSourceName]);
 
   // Onboarding handoff: a pre-selected file auto-starts the pipeline once.
   useEffect(() => {
     if (!isOpen) {
       initialFileHandledRef.current = null;
+      setRiuSourceName('');
+      setRiuImageError(false);
       return;
     }
     if (!initialFile || initialFileHandledRef.current === initialFile) {
@@ -825,8 +851,8 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
     setAuthError(false);
     setPeriodConflictResolved(false);
     setScanTime(null);
-    void runAnalysis(initialFile);
-  }, [isOpen, initialFile, runAnalysis]);
+    if (!(riuImageAreaId && classifyDocument(initialFile) === 'image')) void runAnalysis(initialFile);
+  }, [isOpen, initialFile, runAnalysis, riuImageAreaId]);
 
   // The assistant needs the positioned items + item-level analysis, which
   // DocumentAnalysisResult intentionally does not carry; derive them lazily
@@ -1091,7 +1117,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
         year: Number(shift.date.slice(0, 4)),
       }]),
     ).values()];
-    const importPeriod: ImportPeriod = selectedPeriod === 'multi'
+    const importPeriod: ImportPeriod = selectedPeriod === 'multi' || isRiuImage
       ? { kind: 'multi', periods }
       : { kind: 'single', month: Number.parseInt(selectedPeriod, 10), year: Number.parseInt(selectedYear, 10) };
 
@@ -1181,7 +1207,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
         finalShifts,
         importPeriod,
         selector,
-        importAreaId,
+        isRiuImage ? riuImageAreaId : importAreaId,
         file?.name,
         file ? await fingerprintFile(file) : undefined,
         selfImportSummary ?? undefined,
@@ -1370,7 +1396,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
                   <span style={{ padding: '10px 0', fontWeight: 700, color: 'var(--text-primary)' }}>{areas[0].name}</span>
                 </span>
               )}
-              {areas.length >= 2 && allowAreaChoice && (
+              {areas.length >= 2 && allowAreaChoice && !isRiuImage && (
                 <ModalSelect
                   label={t('importModal.areaLabel')}
                   value={importAreaId ?? ''}
@@ -1379,7 +1405,10 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
                   disabled={interactionLocked}
                 />
               )}
-              {areas.length >= 2 && !allowAreaChoice && currentAreaName && (
+              {areas.length >= 2 && isRiuImage && (
+                <span>{t('areas.contextLabel')} · {areas.find((area) => area.id === riuImageAreaId)?.name}</span>
+              )}
+              {areas.length >= 2 && !isRiuImage && !allowAreaChoice && currentAreaName && (
                 <span data-testid="import-area-context" style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                   <span>{t('areas.contextLabel')}</span>
                   <span style={{ padding: '10px 0', fontWeight: 700, color: 'var(--text-primary)' }}>{currentAreaName}</span>
@@ -1461,11 +1490,25 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
             )}
 
             <input ref={fileInputRef} type="file" hidden accept={importAcceptAttribute()} onChange={handleFileChange} />
+            {isRiuImage && (
+              <label>
+                {t('importModal.riuImageSourceName')}
+                <input className="modal-input" value={riuSourceName} disabled={loading || interactionLocked}
+                  onChange={(event) => {
+                    setRiuSourceName(event.target.value);
+                    setRiuImageError(false);
+                    setAnalysis(null);
+                    setParsedShifts([]);
+                  }} />
+              </label>
+            )}
+            {isRiuImage && riuImageError && <p role="alert">{t('importModal.riuImageError')}</p>}
+
 
             <div style={{ minWidth: 0, width: '100%', flexShrink: 0 }}>
               <button
                 className="btn-gold import-process-button"
-                disabled={!file || loading || diagnosisBlocking || interactionLocked}
+                disabled={!file || loading || diagnosisBlocking || interactionLocked || (isRiuImage && !riuSourceName.trim())}
                 aria-busy={loading}
                 onClick={handleStartImport}
                 style={{
