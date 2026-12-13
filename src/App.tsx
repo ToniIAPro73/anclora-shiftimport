@@ -109,6 +109,7 @@ import { useI18n } from './lib/use-i18n';
 import { getOperationalDate, getPreviousOperationalDate, isHistoricalDate, shiftOperationalDate } from './lib/operational-date';
 import { splitImportByOperationalDate } from './lib/import-temporal';
 import type { FutureImportDecision } from './lib/import-temporal';
+import { isRiuOrganization } from './lib/riu-schedule';
 
 /** localStorage flag: local→org format-profile migration already resolved
  * (Format Memory v1). Separate from MIGRATION_DONE_KEY — shift data and
@@ -2280,7 +2281,7 @@ function App() {
   const viewedEmployee = session?.role === 'EMPLOYEE'
     ? selfEmployee
     : employees.find((employee) => employee.id === selectedEmployeeId) ?? null;
-  const riuArea = activeOrganizationName.trim().toLowerCase() === 'mindata-riu'
+  const riuArea = isRiuOrganization(activeOrganizationName)
     ? activeAreas.find((area) => area.code?.trim().toUpperCase() === 'RIU')
     : undefined;
   const isRiuImageTarget = (employee: typeof viewedEmployee) => Boolean(riuArea && employee?.status === 'active'
@@ -2677,6 +2678,7 @@ function App() {
             onAnnotationsChanged={() => setAnnotationsVersion((value) => value + 1)}
             onDayChanged={() => { void refreshCalendarData(); }}
             pendingTimeOff={pendingTimeOff}
+            markGuardDays={isRiuOrganization(activeOrganizationName)}
             createDisabled={Boolean(session && (!activeEmployeeId || noAreaCreateBlocked))}
           />
         </section>

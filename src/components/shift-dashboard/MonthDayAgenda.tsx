@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Clock, Hourglass, History, Lock, MessageSquare, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Clock, Hourglass, History, Lock, MessageSquare, Plus, ShieldCheck } from 'lucide-react';
 import type { Shift } from '../../lib/types';
 import { getShiftOrigin, getShiftType, hasShiftTimes } from '../../lib/shifts';
 import { translateShiftTypeLabel } from '../../lib/i18n';
@@ -18,6 +18,8 @@ export interface DayAgendaExtras {
   changed: boolean;
   /** Own vacation request awaiting a decision: a visual layer, never a shift. */
   pendingVacation: boolean;
+  /** Mindata-RIU guard day (visual layer only). */
+  guardDay?: boolean;
 }
 
 export type DayAgendaSection = 'warnings' | 'dcf' | 'comments' | 'history';
@@ -143,6 +145,12 @@ export const MonthDayAgenda = ({ date, shifts, extras, addDisabled, addBlockedRe
           {expanded ? t('calendar.agendaLess') : t('calendar.agendaMore', { count: hidden })}
           {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
         </button>
+      )}
+
+      {extras.guardDay && (
+        <p className="month-day-agenda__guard" data-testid="month-day-agenda-guard">
+          <ShieldCheck size={14} aria-hidden="true" /> {t('calendar.guardDayAria')}
+        </p>
       )}
 
       {extras.pendingVacation && (

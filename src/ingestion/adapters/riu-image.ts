@@ -1,16 +1,12 @@
 import type { CalendarImportContext, ParsedCalendarShift } from '../../lib/import-types';
+import { RIU_HOURS } from '../../lib/riu-schedule';
 
 const MONTHS = [
   'ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
   'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE',
 ];
 
-const HOURS = {
-  guard: ['09:30', '13:30', '14:00', '18:00'],
-  guardWeek: ['08:00', '14:30', '15:00', '16:30'],
-  friday: ['08:00', '13:30', '14:00', '14:30'],
-  regular: ['08:00', '14:30', '15:00', '17:00'],
-};
+const HOURS = RIU_HOURS;
 
 const normalizeRiuName = (value: string): string => value
   .normalize('NFD').replace(/\p{Diacritic}/gu, '').toUpperCase().replace(/[^A-Z]+/g, ' ').trim();

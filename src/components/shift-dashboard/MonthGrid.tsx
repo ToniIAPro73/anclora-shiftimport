@@ -5,7 +5,8 @@ import { getShiftOrigin, getShiftType, hasShiftTimes } from '../../lib/shifts';
 import { getWeekStartsOn, translateShiftTypeLabel } from '../../lib/i18n';
 import { useI18n } from '../../lib/use-i18n';
 import { getOperationalDate, isHistoricalDate } from '../../lib/operational-date';
-import { AlertTriangle, History, Info, Lock, MessageSquare, Plus } from 'lucide-react';
+import { AlertTriangle, History, Info, Lock, MessageSquare, Plus, ShieldCheck } from 'lucide-react';
+import { isRiuGuardDay } from '../../lib/riu-schedule';
 import type { Role } from '../../lib/session';
 import { calendarActionReason, getCalendarAction } from '../../lib/calendar-actions';
 import { sortDayShifts } from '../../lib/shifts';
@@ -98,6 +99,8 @@ interface MonthGridProps {
   pendingTimeOff?: ReadonlyArray<{ id: string; startDate: string; endDate: string }>;
   /** Disables shift creation controls (e.g. when no eligible employee is selected). */
   createDisabled?: boolean;
+  /** Mindata-RIU only: highlight guard days (recognised by their guard hours). */
+  markGuardDays?: boolean;
 }
 
 export const MonthGrid = ({
@@ -119,6 +122,7 @@ export const MonthGrid = ({
   canEditAnnotations = false,
   onAnnotationsChanged,
   pendingTimeOff = [],
+  markGuardDays = false,
   createDisabled = false,
 }: MonthGridProps) => {
   const { locale, t, tl } = useI18n();
@@ -275,9 +279,10 @@ export const MonthGrid = ({
       comments: dayAnnotations.filter((item) => item.kind === 'COMMENT').length,
       changed: provenanceEnabled && dayShifts.some((shift) => shift.layer === 'CHANGE' || shift.hasHistory === true),
       pendingVacation: pendingTimeOff.some((request) => request.startDate <= selectedAgendaDate && selectedAgendaDate <= request.endDate) && !hasVacation,
+      guardDay: markGuardDays && isRiuGuardDay(current),
     };
     return { date: selectedAgendaDate, shifts: current, extras, addDisabled: createDisabled || action === 'DISABLED', addBlockedReason };
-  }, [isCompact, shifts, selectedAgendaDate, todayISO, role, editableScheduleDates, t, annotations, provenanceEnabled, pendingTimeOff, createDisabled]);
+  }, [isCompact, shifts, selectedAgendaDate, todayISO, role, editableScheduleDates, t, annotations, provenanceEnabled, pendingTimeOff, createDisabled, markGuardDays]);
 
   /** Opens the day detail from the panel; focus returns to the control that opened it. */
   const openDayDetailFromPanel = (date: string) => {
@@ -321,6 +326,7 @@ export const MonthGrid = ({
             const vacationConflict = needsReview && currentShifts.some((shift) => Boolean(shift.timeOffRequestId));
             const pendingVacation = pendingTimeOff.some((request) => request.startDate <= iso && iso <= request.endDate)
               && !currentShifts.some((shift) => getShiftType(shift) === 'Vacaciones');
+            const guardDay = markGuardDays && isRiuGuardDay(currentShifts);
             const dayAnnotations = annotations.filter((item) => item.date === iso);
             const hasDcf = dayAnnotations.some((item) => item.kind === 'DCF');
             const hasComment = dayAnnotations.some((item) => item.kind === 'COMMENT');
@@ -356,6 +362,7 @@ export const MonthGrid = ({
                 hasComment ? t('calendar.daySummaryComment') : null,
                 showChange ? t('calendar.daySummaryChange') : null,
                 pendingVacation ? t('calendar.daySummaryPending') : null,
+                guardDay ? t('calendar.daySummaryGuard') : null,
               ].filter(Boolean).join(', ');
               return (
                 <div
@@ -364,6 +371,7 @@ export const MonthGrid = ({
                   data-today={isToday || undefined}
                   data-selected={isSelected ? 'true' : undefined}
                   data-weekend={isWeekend || undefined}
+                  data-guard-day={guardDay || undefined}
                 >
                   <button
                     type="button"
@@ -417,6 +425,7 @@ export const MonthGrid = ({
                 key={day}
                 className={hasVacationShift && actionDisabled ? 'month-day-cell has-add-disabled' : 'month-day-cell'}
                 data-today={isToday || undefined}
+                data-guard-day={guardDay || undefined}
                 onClick={() => {
                   if (expandedShiftId) {
                     setExpandedShiftId(null);
@@ -500,6 +509,17 @@ export const MonthGrid = ({
                 </div>
 
                 <div className="month-day-sections">
+                  {guardDay && (
+                    <span
+                      className="month-guard-day"
+                      data-testid={`day-guard-${iso}`}
+                      role="img"
+                      aria-label={t('calendar.guardDayAria')}
+                      title={t('calendar.guardDayAria')}
+                    >
+                      <ShieldCheck size={11} strokeWidth={2.4} aria-hidden="true" /> {t('calendar.guardDayChip')}
+                    </span>
+                  )}
                   {renderShiftStack(visibleShifts)}
                   {pendingVacation && (
                     <span

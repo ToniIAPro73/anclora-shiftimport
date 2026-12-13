@@ -2932,6 +2932,15 @@ select:disabled {
 }
 @media (max-width: 640px) { .month-pending-vacation { font-size: 0.58rem; padding: 0 3px; } }
 
+/* Mindata-RIU guard day: the "Guardia" chip carries the meaning, the cell accent only reinforces it. */
+.month-guard-day {
+  display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box; max-width: 100%; margin-bottom: 2px; padding: 1px 6px;
+  overflow: hidden; border-radius: 6px; background: var(--color-gold); color: #1a1405;
+  font-size: 0.64rem; font-weight: 800; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap;
+}
+.month-day-cell[data-guard-day] { box-shadow: inset 0 3px 0 var(--color-gold); }
+@media (max-width: 640px) { .month-guard-day { font-size: 0.58rem; padding: 0 3px; } }
+
 .month-shift-badge.is-draft {
   border: 1px dashed color-mix(in srgb, currentColor 55%, transparent);
 }
@@ -8217,6 +8226,19 @@ button[aria-busy='true'] {
 
 .month-day-agenda__more svg {
   color: var(--color-accent);
+}
+
+.month-day-agenda__guard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  border: 1px solid var(--color-gold);
+  border-radius: 12px;
 }
 
 .month-day-agenda__pending {

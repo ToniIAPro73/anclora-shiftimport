@@ -89,3 +89,24 @@ describe('normalizeStructuredRows', () => {
     expect(result.employees[0]).toMatchObject({ areaName: 'Operaciones', areaCode: 'OPE' });
   });
 });
+
+describe('multi-segment worksheets (Tramo column)', () => {
+  it('keeps every segment of a day instead of reporting duplicates', () => {
+    const rows = [
+      row({ date: '2027-01-04', shiftType: 'Regular', startTime: '08:00', endTime: '14:30', splitShift: true }),
+      row({ date: '2027-01-04', shiftType: 'Comida', startTime: '14:30', endTime: '15:00', splitShift: true }),
+      row({ date: '2027-01-04', shiftType: 'Regular', startTime: '15:00', endTime: '17:00', splitShift: true }),
+    ];
+    const result = normalizeStructuredRows(rows);
+    expect(result.diagnostics.filter(({ code }) => code === 'DUPLICATE_RECORD')).toEqual([]);
+    expect(result.employees[0].shifts.map(({ shiftType }) => shiftType)).toEqual(['Regular', 'Comida', 'Regular']);
+  });
+
+  it('a standard roster still deduplicates the same day', () => {
+    const result = normalizeStructuredRows([
+      row({ date: '2027-01-04', startTime: '08:00', endTime: '14:30' }),
+      row({ date: '2027-01-04', startTime: '15:00', endTime: '17:00' }),
+    ]);
+    expect(result.diagnostics.some(({ code }) => code === 'DUPLICATE_RECORD')).toBe(true);
+  });
+});

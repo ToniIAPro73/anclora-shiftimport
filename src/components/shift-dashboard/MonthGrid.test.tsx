@@ -601,6 +601,23 @@ describe('approved and pending vacations (F3-M06)', () => {
     expect(document.querySelectorAll('.month-shift-badge')).toHaveLength(0);
   });
 
+  it('Mindata-RIU guard days get a "Guardia" chip only when guard marking is enabled', () => {
+    const seg = (id: string, date: string, startTime: string, endTime: string, shiftType = 'Regular'): Shift => ({
+      id, date, startTime, endTime, location: shiftType, shiftType, origin: 'IMP', effectiveState: 'EFFECTIVE',
+    });
+    const shifts = [
+      seg('g1', '2026-08-12', '09:30', '13:30'), seg('g2', '2026-08-12', '13:30', '14:00', 'Comida'), seg('g3', '2026-08-12', '14:00', '18:00'),
+      seg('r1', '2026-08-13', '08:00', '14:30'), seg('r2', '2026-08-13', '15:00', '16:30'),
+    ];
+    const { unmount } = grid({ shifts, markGuardDays: true });
+    expect(screen.getByTestId('day-guard-2026-08-12')).toHaveTextContent('Guardia');
+    expect(screen.getByTestId('day-guard-2026-08-12').closest('.month-day-cell')).toHaveAttribute('data-guard-day', 'true');
+    expect(screen.queryByTestId('day-guard-2026-08-13')).toBeNull();
+    unmount();
+    grid({ shifts });
+    expect(screen.queryByTestId('day-guard-2026-08-12')).toBeNull();
+  });
+
   it('a pending chip yields to a vacation that is already in the calendar that day', () => {
     grid({ shifts: [vacation('2026-08-12')], pendingTimeOff: [{ id: 'r1', startDate: '2026-08-12', endDate: '2026-08-13' }] });
     expect(screen.queryByTestId('day-pending-vacation-2026-08-12')).toBeNull();
