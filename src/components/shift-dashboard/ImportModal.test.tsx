@@ -1203,6 +1203,32 @@ describe('ImportModal (role-aware: EMPLOYEE identity lock + self-filter)', () =>
       expect(confirmBtn.textContent).toContain('2 nuevos de 2 filas');
     });
 
+    it('mixed file whose earlier rows already exist tells the user to choose the future rows instead of "nothing new"', async () => {
+      mockedDetectTeamRoster.mockReturnValue(null);
+      mockedAnalyzeDocumentFile.mockResolvedValue(makeResult({
+        shifts: [
+          makeShift({ date: '2020-03-04', startTime: '08:00', endTime: '16:00', shiftType: 'Regular' }),
+          makeShift({ date: '2099-03-04', startTime: '08:00', endTime: '16:00', shiftType: 'Regular' }),
+        ],
+      }));
+
+      renderImportModal('es', () => {}, {
+        initialFile: csvFile(),
+        existingShifts: [{ id: 's-1', date: '2020-03-04', startTime: '08:00', endTime: '16:00', shiftType: 'Regular', countsAsWork: true, location: 'Regular', origin: 'IMP' }],
+        identityLocked: false,
+      });
+
+      const pending = await screen.findByTestId('import-future-choice-pending');
+      expect(pending.textContent).toBe('Los turnos anteriores de este archivo ya existen. Para importar los 1 turnos futuros, elige «Importar también los turnos futuros».');
+      expect(screen.queryByText('No hay turnos nuevos para importar.')).toBeNull();
+      const confirmBtn = screen.getByRole('button', { name: /Confirmar Importación/i }) as HTMLButtonElement;
+      expect(confirmBtn.disabled).toBe(true);
+
+      fireEvent.click(screen.getByLabelText(/Importar también los turnos futuros/i));
+      expect(confirmBtn.disabled).toBe(false);
+      expect(screen.queryByTestId('import-future-choice-pending')).toBeNull();
+    });
+
     it('busy state: applies app--busy to modal overlay when isImporting is true', async () => {
       renderImportModal('es', () => {}, {
         initialFile: csvFile(),

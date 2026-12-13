@@ -2059,6 +2059,11 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
                 <p role="status" style={{ margin: '8px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', textAlign: 'center' }}>
                   {t('importModal.noHistoricalInFile')}
                 </p>
+              ) : temporalSummary.future > 0 && !identityLocked && !decisionIncludesFuture(futureImportDecision) ? (
+                // MIXED file whose earlier rows already exist: the import is not empty, the future rows await consent.
+                <p role="status" data-testid="import-future-choice-pending" className="import-modal-review-notice" style={{ margin: '8px 0 0', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', textAlign: 'center' }}>
+                  {t('importModal.futureChoicePending', { count: temporalSummary.future })}
+                </p>
               ) : (
                 <div role="alert" className="import-modal-review-notice" style={{ margin: '8px 0 0', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
