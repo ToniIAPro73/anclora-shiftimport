@@ -809,7 +809,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
       setLoading(false);
       setVlmStage(null);
     }
-  }, [buildSelector, selectedPeriod, selectedYear, initialContext.month, identityLocked, employeePreset, formatProfileStore, riuImageAreaId, riuSourceName]);
+  }, [buildSelector, selectedPeriod, selectedYear, initialContext.month, identityLocked, employeePreset, formatProfileStore, riuImageAreaId, riuSourceName, defaultFutureDecision]);
 
   // Onboarding handoff: a pre-selected file auto-starts the pipeline once.
   useEffect(() => {
