@@ -226,6 +226,193 @@ const phases = {
     } finally { await context.close(); }
   },
 
+  async recover(browser) {
+    // Identity password recovery (real mailbox) for QA B: single-use link, old credential dead, restore.
+    const next = `${accounts.b.password}-r`;
+    const context = await newContext(browser);
+    const page = await context.newPage();
+    const save = () => page.getByRole('button', { name: /Guardar contraseña|Save password/ }).click();
+    const fill = async (pw) => { await page.locator('#password').fill(pw); await page.locator('#confirm-password').fill(pw); };
+    const request = async () => {
+      const since = Date.now() / 1000;
+      await page.goto(`${ISSUER}/password/recover?client_id=anclora-shiftimport`);
+      await page.locator('#email').fill(accounts.b.email);
+      await page.getByRole('button', { name: /Enviar enlace|Send recovery link/ }).click();
+      return mailLink(accounts.b.email, '/password/reset', since);
+    };
+    // A fresh Identity sign-in attempt; resolves to 'accepted' (reached ShiftImport) or 'rejected' (stayed on Identity).
+    const attempt = async (pw) => {
+      const probe = await newContext(browser);
+      const p = await probe.newPage();
+      try {
+        await startIdentity(p);
+        await identityLogin(p, { email: accounts.b.email, password: pw });
+        const reached = await p.waitForURL(/shiftimport\.anclora\.com/, { timeout: 15000 }).then(() => true, () => false);
+        return reached ? 'accepted' : 'rejected';
+      } finally { await probe.close(); }
+    };
+    try {
+      const link = await request();
+      await page.goto(link);
+      await fill(next);
+      await save();
+      const saved = await page.getByText(/contraseña (ha sido )?actualizada|Password (has been )?updated|Ya puedes iniciar sesión|You can now sign in/i).first().waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
+      check('Identity password recovery completes from a real e-mail link', saved);
+      await page.goto(link);
+      await fill(`${next}-x`);
+      await save();
+      const replayRejected = await page.getByText(/Solicita un enlace nuevo|Request a new link/).first().waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
+      check('replayed recovery link is rejected', replayRejected);
+      check('old password no longer works at Identity', (await attempt(accounts.b.password)) === 'rejected');
+      check('new password works at Identity', (await attempt(next)) === 'accepted');
+    } finally {
+      // Restore the documented credential so the persistent QA account keeps its password.
+      try {
+        const link = await request();
+        await page.goto(link);
+        await fill(accounts.b.password);
+        await save();
+        check('original QA B credential restored', (await attempt(accounts.b.password)) === 'accepted');
+      } catch (error) { check('original QA B credential restored', false, String(error.message).split('\n')[0]); }
+      await context.close();
+    }
+  },
+
+  async invite(browser) {
+    // Invitation onboarding for QA B inside the QA Mirror only; the protected organization is never addressed.
+    // A fresh invitee (default QA A, no local account yet) exercises new-user onboarding. A person that already
+    // held access cannot be re-invited through the API (unique org+user), so a consumed invitee needs a new e-mail.
+    const inv = accounts[process.env.INVITEE ?? 'a'];
+    const admin = await newContext(browser);
+    const bCtx = await newContext(browser);
+    let mirrorId = null;
+    let bUserId = null;
+    const call = (ctx, method, url, body, org) => ctx.request.fetch(url, {
+      method, headers: { ...originHeaders, ...(org ? { 'x-organization-id': org } : {}) }, ...(body ? { data: body } : {}),
+    });
+    const revokePendingForB = async () => {
+      const listed = await (await call(admin, 'GET', '/api/invitations', null, mirrorId)).json();
+      for (const pending of listed.invitations ?? []) {
+        if (pending.status === 'PENDING' && String(pending.email ?? '').toLowerCase() === inv.email.toLowerCase()) {
+          await call(admin, 'POST', `/api/invitations/${pending.id}`, { action: 'revoke' }, mirrorId);
+        }
+      }
+    };
+    const invite = async () => {
+      const since = Date.now() / 1000;
+      const created = await call(admin, 'POST', '/api/invitations', { email: inv.email, role: 'EMPLOYEE', locale: 'es' }, mirrorId);
+      if (created.status() !== 201) throw new Error(`invite status ${created.status()}`);
+      const link = mailLink(inv.email, '/accept-invitation', since);
+      return { id: (await created.json()).invitation?.id ?? (await created.json()).id, token: new URLSearchParams(new URL(link).hash.slice(1)).get('token') };
+    };
+    try {
+      await localLogin(admin, QA_IDENTITY, qaUserPassword);
+      const memberships = (await me(admin)).memberships;
+      mirrorId = memberships.find((m) => /QA Mirror$/.test(m.organizationName))?.organizationId ?? null;
+      check('QA Mirror resolved and distinct from the protected organization', Boolean(mirrorId) && mirrorId !== PROTECTED_SOURCE_ORG_ID);
+      if (!mirrorId || mirrorId === PROTECTED_SOURCE_ORG_ID) throw new Error('refusing to continue without an isolated QA organization');
+
+      await revokePendingForB();
+      // 1) Invite + accept (existing local account) with a real e-mail.
+      const first = await invite();
+      check('invitation e-mail delivered to the mailbox with a one-time token', Boolean(first.token));
+      let accept = await bCtx.request.post('/api/invitations/accept', { data: { token: first.token }, headers: originHeaders });
+      if (accept.status() === 400) {
+        // New account: the invitation asks the invitee to choose a password.
+        accept = await bCtx.request.post('/api/invitations/accept', { data: { token: first.token, password: inv.password }, headers: originHeaders });
+      }
+      check('invitation accepted from the e-mail token', accept.ok(), `status ${accept.status()}${accept.ok() ? '' : ` ${JSON.stringify(await accept.json().catch(() => ({})))}`}`);
+      const replay = await bCtx.request.post('/api/invitations/accept', { data: { token: first.token, password: inv.password }, headers: originHeaders });
+      check('accepted invitation cannot be replayed', replay.status() === 409);
+      const afterAccept = await me(bCtx);
+      bUserId = afterAccept?.user.id;
+      check('the invitee belongs only to the QA Mirror with the invited role',
+        afterAccept?.memberships.length === 1 && afterAccept.memberships[0].organizationId === mirrorId && afterAccept.memberships[0].role === 'EMPLOYEE');
+
+      // 2) Explicit link of B's Identity, then Identity login lands in the invited organization only.
+      const page = await bCtx.newPage();
+      const start = await call(bCtx, 'POST', '/api/auth/identity/link-start');
+      await page.goto((await start.json()).url);
+      await identityLogin(page, inv);
+      await page.waitForURL(/shiftimport\.anclora\.com\/app/, { timeout: 30000 });
+      const viaIdentity = await newContext(browser);
+      const p2 = await viaIdentity.newPage();
+      await startIdentity(p2);
+      await identityLogin(p2, inv);
+      await p2.waitForURL(/shiftimport\.anclora\.com\/app/, { timeout: 30000 });
+      const idSession = await me(viaIdentity);
+      check('Identity login for the invited user opens only the invited organization (same local id)',
+        idSession?.user.id === bUserId && idSession.memberships.length === 1 && idSession.memberships[0].organizationId === mirrorId);
+      const scoped = await (await call(viaIdentity, 'GET', '/api/session/me', null, mirrorId)).json();
+      check('invited user session is scoped to the QA Mirror with the invited EMPLOYEE role',
+        scoped.organizationId === mirrorId && scoped.role === 'EMPLOYEE');
+      const foreign = await call(viaIdentity, 'GET', '/api/employees', null, PROTECTED_SOURCE_ORG_ID);
+      check('invited user cannot address the protected organization', [400, 401, 403, 404].includes(foreign.status()), `status ${foreign.status()}`);
+      const escalate = await call(viaIdentity, 'POST', '/api/invitations', { email: 'nobody@anclora.test', role: 'ADMIN', locale: 'es' }, mirrorId);
+      check('EMPLOYEE cannot invite or escalate roles', escalate.status() === 403, `status ${escalate.status()}`);
+
+      // 3) Revocation is effective on the live Identity session immediately.
+      const removed = await call(admin, 'DELETE', '/api/memberships', { userId: bUserId }, mirrorId);
+      check('admin revokes the membership', removed.ok(), `status ${removed.status()}`);
+      const live = await call(viaIdentity, 'GET', '/api/employees', null, mirrorId);
+      check('revoked user loses access immediately on the open session', [400, 401, 403, 404].includes(live.status()), `status ${live.status()}`);
+      const reLogin = await newContext(browser);
+      const p3 = await reLogin.newPage();
+      await startIdentity(p3);
+      await identityLogin(p3, inv);
+      await p3.waitForURL(/shiftimport\.anclora\.com/, { timeout: 30000 });
+      const after = await me(reLogin);
+      check('a new Identity login after revocation grants no organization', !after || after.memberships.length === 0);
+      await viaIdentity.close(); await reLogin.close();
+
+      // 4) A revoked invitation cannot be accepted.
+      const second = await invite();
+      const revoke = await call(admin, 'POST', `/api/invitations/${second.id}`, { action: 'revoke' }, mirrorId);
+      check('pending invitation can be revoked', revoke.ok(), `status ${revoke.status()}`);
+      const dead = await bCtx.request.post('/api/invitations/accept', { data: { token: second.token }, headers: originHeaders });
+      check('revoked invitation cannot be accepted', dead.status() === 409);
+    } finally {
+      // Cleanup: ensure B holds no membership and no Identity link remains; keep only the zero-access local account.
+      try {
+        if (bUserId && mirrorId && mirrorId !== PROTECTED_SOURCE_ORG_ID) await call(admin, 'DELETE', '/api/memberships', { userId: bUserId }, mirrorId);
+        if (mirrorId && mirrorId !== PROTECTED_SOURCE_ORG_ID) await revokePendingForB();
+        const clean = await newContext(browser);
+        await localLogin(clean, inv.email, inv.password);
+        await call(clean, 'POST', '/api/auth/identity/unlink');
+        const left = (await me(clean))?.memberships?.length ?? 0;
+        check('cleanup: the invitee has no memberships and no Identity link', left === 0);
+        await clean.close();
+      } catch (error) { check('cleanup completed', false, String(error.message).split('\n')[0]); }
+      await admin.close(); await bCtx.close();
+    }
+  },
+
+  async revoked(browser) {
+    // A pending invitation that is revoked can no longer be accepted (QA Mirror only, no account is created).
+    const inv = accounts[process.env.INVITEE ?? 'a'];
+    const admin = await newContext(browser);
+    const anon = await newContext(browser);
+    const call = (method, url, body, org) => admin.request.fetch(url, {
+      method, headers: { ...originHeaders, 'x-organization-id': org }, ...(body ? { data: body } : {}),
+    });
+    try {
+      await localLogin(admin, QA_IDENTITY, qaUserPassword);
+      const mirrorId = (await me(admin)).memberships.find((m) => /QA Mirror$/.test(m.organizationName))?.organizationId;
+      if (!mirrorId || mirrorId === PROTECTED_SOURCE_ORG_ID) throw new Error('isolated QA organization not found');
+      const since = Date.now() / 1000;
+      const created = await call('POST', '/api/invitations', { email: inv.email, role: 'EMPLOYEE', locale: 'es' }, mirrorId);
+      check('invitation created for the revocation test', created.status() === 201, `status ${created.status()}`);
+      const body = await created.json();
+      const id = body.invitation?.id ?? body.id;
+      const token = new URLSearchParams(new URL(mailLink(inv.email, '/accept-invitation', since)).hash.slice(1)).get('token');
+      const revoke = await call('POST', `/api/invitations/${id}`, { action: 'revoke' }, mirrorId);
+      check('pending invitation can be revoked', revoke.ok(), `status ${revoke.status()}`);
+      const dead = await anon.request.post('/api/invitations/accept', { data: { token, password: inv.password }, headers: originHeaders });
+      const code = (await dead.json().catch(() => ({}))).code;
+      check('revoked invitation cannot be accepted', dead.status() === 409 && code === 'INVITATION_REVOKED', `status ${dead.status()} ${code ?? ''}`);
+    } finally { await admin.close(); await anon.close(); }
+  },
+
   async unlink(browser) {
     const context = await newContext(browser);
     try {
