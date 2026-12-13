@@ -3,7 +3,7 @@ import { HttpError, employeeRowInScope, requireRole, resolveAccessScope, resolve
 import { canUseFeature, checkLimit, PlanLimitError, requireFeature, requireWithinLimit } from './plans.js';
 import { getOperationalDate, isHistoricalDate } from './operational-date.js';
 import { assertPlannerImportAttribution } from './planner-write-guard.js';
-import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics } from './shift-compatibility.js';
+import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics, withoutFullDayTimes } from './shift-compatibility.js';
 import { importReversibility } from './import-reversion.js';
 import { LEDGER_PREFIX_LENGTH, ledgerPrefix } from './import-ledger.js';
 import { getDayBefore, normalizeDate as normalizeOrgDate } from './temporal-org-model.js';
@@ -108,7 +108,7 @@ export function normalizeShiftInput(raw) {
   // default used by the existing import pipeline.
   const shiftType = explicitShiftType
     || (LEGACY_NON_WORKING_TYPES.has(location.toLowerCase()) ? location : 'Regular');
-  return {
+  return withoutFullDayTimes({
     id: String(raw?.id ?? '').trim() || null,
     employeeId: String(raw?.employeeId ?? '').trim(),
     importId: String(raw?.importId ?? '').trim() || null,
@@ -123,7 +123,7 @@ export function normalizeShiftInput(raw) {
     origin: raw?.origin === 'MAN' ? 'MAN' : 'IMP',
     ...(raw?.confirmWholeDayOverride === true ? { confirmWholeDayOverride: true } : {}),
     areaId: raw?.areaId ? String(raw.areaId).trim() || null : null,
-  };
+  });
 }
 
 const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;

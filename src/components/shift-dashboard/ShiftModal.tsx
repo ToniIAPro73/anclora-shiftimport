@@ -228,7 +228,8 @@ export const ShiftModal = ({
       return;
     }
     setTimeValidationError(false);
-    onSave(formData);
+    // Whole-day types (Día libre, Vacaciones, Baja) never carry hours.
+    onSave(getShiftTypeSemantics(formData.location).allDay ? { ...formData, startTime: '', endTime: '' } : formData);
   };
 
   const fieldLabelStyle = { display: 'block', fontSize: '0.75rem', fontWeight: '700', marginBottom: 'var(--space-xs)', textTransform: 'uppercase', color: 'var(--color-accent)' } as const;

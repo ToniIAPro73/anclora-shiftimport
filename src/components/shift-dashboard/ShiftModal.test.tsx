@@ -292,6 +292,19 @@ describe('ShiftModal failure and retry without duplicate action (UXR-F3-M04 / CX
       }),
     );
   });
+
+  it('saves a day off without hours even when the form had hours', () => {
+    const onSave = vi.fn();
+    render(
+      <I18nProvider>
+        <ShiftModal isOpen editingShift={null} defaultDate="2026-12-16" onClose={() => {}} onSave={onSave} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByLabelText('Tipo'));
+    fireEvent.click(screen.getByText('Día libre'));
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar/i }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ date: '2026-12-16', startTime: '', endTime: '' }));
+  });
 });
 
 describe('ShiftModal mobile layout contract', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics } from './shift-compatibility.js';
+import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics, isFullDayShiftType, withoutFullDayTimes } from './shift-compatibility.js';
 
 const timed = (id, shiftType, startTime, endTime, countsAsWork = shiftType !== 'Ausencia') => ({
   id, date: '2026-09-01', shift_type: shiftType, start_time: startTime, end_time: endTime, counts_as_work: countsAsWork,
@@ -32,5 +32,17 @@ describe('authoritative shift compatibility semantics', () => {
   it('requires times for a temporal absence', () => {
     expect(() => assertTimedTypeHasTimes({ shiftType: 'Ausencia', countsAsWork: false, startTime: null, endTime: null }))
       .toThrow(expect.objectContaining({ code: 'SHIFT_TIMES_REQUIRED', status: 400 }));
+  });
+});
+
+describe('whole-day types carry no hours', () => {
+  it('drops hours only for whole-day types', () => {
+    for (const type of ['Libre', 'Día libre', 'Vacaciones', 'VAC', 'Baja']) {
+      expect(isFullDayShiftType(type)).toBe(true);
+      expect(withoutFullDayTimes({ shiftType: type, startTime: '08:00', endTime: '15:00' })).toMatchObject({ startTime: null, endTime: null });
+    }
+    for (const type of ['Regular', 'Ausencia', 'Extras', 'Comida']) {
+      expect(withoutFullDayTimes({ shiftType: type, startTime: '08:00', endTime: '15:00' })).toMatchObject({ startTime: '08:00', endTime: '15:00' });
+    }
   });
 });

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpError, employeeRowInScope, requireRole, resolveEffectiveAccessScope } from './auth.js';
 import { createShiftPublishedNotifications, recordAuditEvent } from './data.js';
 import { getOperationalDate, shiftOperationalDate } from './operational-date.js';
-import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics } from './shift-compatibility.js';
+import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics, isFullDayShiftType } from './shift-compatibility.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -98,10 +98,11 @@ function resolveAssignmentSemantics(input = {}, existing = null) {
     : typeof existing?.counts_as_work === 'boolean'
       ? existing.counts_as_work
       : getShiftSemantics({ shiftType, startTime: input.startTime, endTime: input.endTime }).contributesWorkedTime;
-  const startTime = input.startTime === undefined
+  const fullDay = isFullDayShiftType(shiftType);
+  const startTime = fullDay ? null : input.startTime === undefined
     ? normalizeOptionalTime(existing?.start_time, 'startTime')
     : normalizeOptionalTime(input.startTime, 'startTime');
-  const endTime = input.endTime === undefined
+  const endTime = fullDay ? null : input.endTime === undefined
     ? normalizeOptionalTime(existing?.end_time, 'endTime')
     : normalizeOptionalTime(input.endTime, 'endTime');
 

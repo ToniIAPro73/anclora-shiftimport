@@ -18,6 +18,15 @@ export function canonicalShiftType(value) {
   return type || 'Regular';
 }
 
+/** Whole-day types (Libre, Vacaciones, Baja...) never carry hours: they are dropped on every write path. */
+export function isFullDayShiftType(shiftType) {
+  return FULL_DAY_TYPES.has(canonicalShiftType(shiftType).toLowerCase());
+}
+
+export function withoutFullDayTimes(row) {
+  return isFullDayShiftType(row?.shiftType) ? { ...row, startTime: null, endTime: null } : row;
+}
+
 export function getShiftSemantics({ shiftType, countsAsWork, startTime, endTime } = {}) {
   const input = arguments[0] ?? {};
   const resolvedType = shiftType ?? input.shift_type;

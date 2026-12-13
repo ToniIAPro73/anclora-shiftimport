@@ -16,7 +16,7 @@ import {
 } from '../../src/lib/effective-calendar.js';
 import { evaluateWorktimeTarget, resolveWorktimeTargets, validateWorktimeTarget } from '../../src/lib/worktime-targets.js';
 import { getOperationalDate, shiftOperationalDate } from './operational-date.js';
-import { assertTimedTypeHasTimes } from './shift-compatibility.js';
+import { assertTimedTypeHasTimes, isFullDayShiftType } from './shift-compatibility.js';
 import { assertPlannerOperationalDate } from './planner-write-guard.js';
 import {
   applyEmployeeStatisticsPolicy,
@@ -306,8 +306,10 @@ function snapshotRows(rows) {
 function normalizeChangeRow(raw) {
   const shiftType = String(raw?.shiftType ?? '').trim();
   if (!shiftType) throw badRequest('Each resulting row needs a shiftType', 'SHIFT_TYPE_REQUIRED');
-  const startTime = String(raw?.startTime ?? '').trim() || null;
-  const endTime = String(raw?.endTime ?? '').trim() || null;
+  // Whole-day types carry no hours: any sent by a client are dropped instead of rejected.
+  const fullDay = isFullDayShiftType(shiftType);
+  const startTime = fullDay ? null : String(raw?.startTime ?? '').trim() || null;
+  const endTime = fullDay ? null : String(raw?.endTime ?? '').trim() || null;
   for (const time of [startTime, endTime]) {
     if (time && !TIME_RE.test(time)) throw badRequest('Times must use HH:mm', 'INVALID_TIME');
   }

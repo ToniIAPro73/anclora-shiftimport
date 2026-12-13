@@ -91,6 +91,14 @@ describe('REPLACE', () => {
     expect(state.audit[0].metadata.supersededShiftIds).toEqual(['off']);
   });
 
+  it('a day off sent with hours replaces a timed day off and is stored without hours', async () => {
+    setDay(row('off', 'Libre', '13:00', '17:00'));
+    const result = await change({ changeType: 'TIME_CHANGE', supersedeShiftIds: ['off'], after: [{ shiftType: 'Día libre', startTime: '08:00', endTime: '15:00' }], expectedEffectiveShiftIds: ['off'] });
+    expect(result.supersededShiftIds).toEqual(['off']);
+    expect(result.after).toEqual([expect.objectContaining({ shiftType: 'Libre', startTime: null, endTime: null })]);
+    expect(inserts()).toHaveLength(1);
+  });
+
   it('Regular + corrected Regular: only the new one stays effective', async () => {
     setDay(row('reg', 'Regular', '08:00', '16:00'));
     await change({ changeType: 'TIME_CHANGE', supersedeShiftIds: ['reg'], after: [{ shiftType: 'Regular', startTime: '09:00', endTime: '17:00' }] });
