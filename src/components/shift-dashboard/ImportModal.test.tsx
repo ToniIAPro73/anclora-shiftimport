@@ -342,7 +342,7 @@ describe('ImportModal (analysis-driven, Phase 1A)', () => {
     expect(screen.queryByTestId('import-identity-summary')).toBeNull();
   });
 
-  it('requires an explicit future-draft choice and defaults to historical-only', async () => {
+  it('publishes future rows automatically: no consent step, auto-publish decision sent on confirm', async () => {
     mockedAnalyzeDocumentFile.mockResolvedValue(makeResult({
       shifts: [makeShift({ date: '2099-03-04' })],
       quality: { shifts: [makeShift({ date: '2099-03-04' })], confidence: 1, warnings: [], state: 'CORRECT' },
@@ -355,14 +355,14 @@ describe('ImportModal (analysis-driven, Phase 1A)', () => {
 
     renderImportModal('es', () => {}, { onConfirmImport, initialFile: csvFile() });
 
-    await waitFor(() => expect(screen.getByTestId('import-future-consent')).toBeTruthy());
-    expect(screen.getByTestId('import-future-consent').textContent).toContain('El archivo contiene turnos futuros');
-    expect(screen.queryByRole('radio', { name: /Importar solo los turnos anteriores/ })).toBeNull(); // future-only: nothing historical to choose
-    fireEvent.click(screen.getByRole('radio', { name: /Añadir los turnos a Planificación/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar Importación/ }));
+    const confirm = await screen.findByRole('button', { name: /Confirmar Importación/ }) as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByTestId('import-future-count').textContent).toBe('Se publicarán 1 turnos futuros en la planificación');
+    fireEvent.click(confirm);
 
     await waitFor(() => expect(onConfirmImport).toHaveBeenCalledTimes(1));
-    expect(receivedDecisions).toEqual(['historical-and-plan']);
+    expect(receivedDecisions).toEqual(['historical-and-auto-publish']);
   });
 
   it('locks confirmation with a busy cursor and stays open when persistence returns false', async () => {
@@ -1108,102 +1108,7 @@ describe('ImportModal (role-aware: EMPLOYEE identity lock + self-filter)', () =>
       await waitFor(() => expect(onConfirmImport).toHaveBeenCalledTimes(1));
     });
 
-    it('future only + historical-only selected disables CTA, draft enables CTA', async () => {
-      mockedDetectTeamRoster.mockReturnValue(null);
-      mockedAnalyzeDocumentFile.mockResolvedValue(makeResult({
-        shifts: [
-          makeShift({ date: '2099-03-04', startTime: '08:00', endTime: '16:00', shiftType: 'Regular' }),
-        ],
-      }));
-
-      const onConfirmImport = vi.fn().mockResolvedValue(true);
-      renderImportModal('es', () => {}, {
-        initialFile: csvFile(),
-        existingShifts: [],
-        identityLocked: false,
-        onConfirmImport,
-      });
-
-      await waitFor(() => expect(screen.getByRole('button', { name: /Confirmar Importación/i })).toBeTruthy());
-      const confirmBtn = screen.getByRole('button', { name: /Confirmar Importación/i }) as HTMLButtonElement;
-
-      // Default is historical-only, so for future-only shifts, actionableCount is 0 -> disabled
-      expect(confirmBtn.disabled).toBe(true);
-      expect(screen.getByText('Este archivo no contiene turnos anteriores a hoy.')).toBeTruthy();
-
-      // Switch to draft -> actionableCount > 0 -> enabled
-      const draftOption = screen.getByLabelText(/Añadir los turnos a Planificación/i);
-      fireEvent.click(draftOption);
-
-      expect(confirmBtn.disabled).toBe(false);
-      // A future-only document offers no "historical only" effect: there is nothing historical to import.
-      expect(screen.queryByLabelText(/Importar solo los turnos anteriores/i)).toBeNull();
-    });
-
-    // CX-F04 / UXR-F2-M04 AC-2: the badge must never claim drafts will be
-    // created while the effective decision is historical-only, and must
-    // switch to the conditional "would create" wording once draft is chosen.
-    it('badge never promises drafts under historical-only, switches to conditional wording under draft (CX-F04)', async () => {
-      mockedDetectTeamRoster.mockReturnValue(null);
-      mockedAnalyzeDocumentFile.mockResolvedValue(makeResult({
-        shifts: [
-          makeShift({ date: '2099-03-04', startTime: '08:00', endTime: '16:00', shiftType: 'Regular' }),
-        ],
-      }));
-
-      renderImportModal('es', () => {}, {
-        initialFile: csvFile(),
-        existingShifts: [],
-        identityLocked: false,
-      });
-
-      await waitFor(() => expect(screen.getByTestId('import-future-count')).toBeTruthy());
-      expect(screen.getByTestId('import-future-count').textContent).toBe(
-        '1 turnos futuros no se importarán',
-      );
-
-      const draftOption = screen.getByLabelText(/Añadir los turnos a Planificación/i);
-      fireEvent.click(draftOption);
-
-      expect(screen.getByTestId('import-future-count').textContent).toBe(
-        'Se incluirán 1 turnos futuros en la planificación (borrador)',
-      );
-    });
-
-    it('mixed shifts: enablement follows selected temporal option and recalculates actionable count', async () => {
-      mockedDetectTeamRoster.mockReturnValue(null);
-      mockedAnalyzeDocumentFile.mockResolvedValue(makeResult({
-        shifts: [
-          makeShift({ date: '2020-03-04', startTime: '08:00', endTime: '16:00', shiftType: 'Regular' }),
-          makeShift({ date: '2099-03-04', startTime: '08:00', endTime: '16:00', shiftType: 'Regular' }),
-        ],
-      }));
-
-      const onConfirmImport = vi.fn().mockResolvedValue(true);
-      renderImportModal('es', () => {}, {
-        initialFile: csvFile(),
-        existingShifts: [],
-        identityLocked: false,
-        onConfirmImport,
-      });
-
-      await waitFor(() => expect(screen.getByRole('button', { name: /Confirmar Importación/i })).toBeTruthy());
-      const confirmBtn = screen.getByRole('button', { name: /Confirmar Importación/i }) as HTMLButtonElement;
-
-      // Historical only: 1 actionable shift out of 2 total -> enabled
-      expect(confirmBtn.disabled).toBe(false);
-      expect(confirmBtn.textContent).toContain('1 nuevos de 2 filas');
-
-      // MIXED: both effects are offered; the safe default is historical-only.
-      expect((screen.getByLabelText(/Importar solo los turnos anteriores/i) as HTMLInputElement).checked).toBe(true);
-      const draftOption = screen.getByLabelText(/Importar también los turnos futuros/i);
-      fireEvent.click(draftOption);
-
-      expect(confirmBtn.disabled).toBe(false);
-      expect(confirmBtn.textContent).toContain('2 nuevos de 2 filas');
-    });
-
-    it('mixed file whose earlier rows already exist tells the user to choose the future rows instead of "nothing new"', async () => {
+    it('mixed file whose earlier rows already exist still imports the future rows (enabled CTA, no consent)', async () => {
       mockedDetectTeamRoster.mockReturnValue(null);
       mockedAnalyzeDocumentFile.mockResolvedValue(makeResult({
         shifts: [
@@ -1218,15 +1123,11 @@ describe('ImportModal (role-aware: EMPLOYEE identity lock + self-filter)', () =>
         identityLocked: false,
       });
 
-      const pending = await screen.findByTestId('import-future-choice-pending');
-      expect(pending.textContent).toBe('Los turnos anteriores de este archivo ya existen. Para importar los 1 turnos futuros, elige «Importar también los turnos futuros».');
+      const confirmBtn = await screen.findByRole('button', { name: /Confirmar Importación/i }) as HTMLButtonElement;
+      await waitFor(() => expect(confirmBtn.disabled).toBe(false));
+      expect(confirmBtn.textContent).toContain('1 nuevos de 2 filas');
       expect(screen.queryByText('No hay turnos nuevos para importar.')).toBeNull();
-      const confirmBtn = screen.getByRole('button', { name: /Confirmar Importación/i }) as HTMLButtonElement;
-      expect(confirmBtn.disabled).toBe(true);
-
-      fireEvent.click(screen.getByLabelText(/Importar también los turnos futuros/i));
-      expect(confirmBtn.disabled).toBe(false);
-      expect(screen.queryByTestId('import-future-choice-pending')).toBeNull();
+      expect(screen.queryByRole('radio')).toBeNull();
     });
 
     it('busy state: applies app--busy to modal overlay when isImporting is true', async () => {

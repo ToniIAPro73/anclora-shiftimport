@@ -17,8 +17,6 @@ import {
   updateRemoteEmployee,
   bulkCreateRemoteEmployees,
   confirmRemoteFutureImport,
-  previewPlanImport,
-  type PlanImportPreview,
   BulkCreateResult,
   createRemoteImport,
   syncRemoteShifts,
@@ -46,7 +44,6 @@ import { AssistantCompletion, ProfileAssistantPanel } from './ProfileAssistantPa
 import { STATE_CHIP_STYLES, STATE_I18N_KEYS } from './import-state-copy';
 import { getOperationalDate } from '../../lib/operational-date';
 import { getPlannerWeekStartPreference } from '../../lib/week';
-import { FutureImportConsent } from './FutureImportConsent';
 import { decisionIncludesFuture, splitImportByOperationalDate } from '../../lib/import-temporal';
 import type { FutureImportDecision } from '../../lib/import-temporal';
 
@@ -197,17 +194,8 @@ export const TeamImportModal = ({
     ambiguous: rows.filter((row) => row.status === 'ambiguous').length,
   }), [rows]);
   const [preview, setPreview] = useState<PreviewEntry[]>([]);
-  const [planPreview, setPlanPreview] = useState<PlanImportPreview | null>(null);
-  const [planPreviewLoading, setPlanPreviewLoading] = useState(false);
-  const [futureImportDecision, setFutureImportDecision] = useState<FutureImportDecision>('historical-only');
-  // Auto-publication is offered (and pre-selected, F1 defaults) only when the server simulated it for this actor and file.
-  const decisionTouchedRef = useRef(false);
-  const chooseDecision = (decision: FutureImportDecision) => { decisionTouchedRef.current = true; setFutureImportDecision(decision); };
-  useEffect(() => {
-    const eligible = Boolean(planPreview && typeof planPreview.autoPublish === 'object' && planPreview.autoPublish.eligible);
-    if (eligible && !decisionTouchedRef.current && futureImportDecision === 'historical-only') setFutureImportDecision('historical-and-auto-publish');
-    if (!eligible && !planPreviewLoading && futureImportDecision === 'historical-and-auto-publish') setFutureImportDecision('historical-and-plan');
-  }, [planPreview, planPreviewLoading, futureImportDecision]);
+  // Future rows are published automatically (no consent step); the server keeps them as a draft when it cannot publish.
+  const futureImportDecision: FutureImportDecision = 'historical-and-auto-publish';
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
   const [importing, setImporting] = useState(false);
   // Fase 1.2F-PDF §12: PDF batches share ONE Import record across every
@@ -247,35 +235,6 @@ export const TeamImportModal = ({
   const fallbackFileRef = useRef<File | null>(null);
   const interactionLocked = importing || isImporting;
 
-  // Read-only comparison against CURRENT, shown next to the temporal decision (planning roles only).
-  useEffect(() => {
-    let cancelled = false;
-    const today = getOperationalDate();
-    const rows = preview.flatMap((entry) => entry.allShifts.map((shift) => ({
-      ...shift,
-      employeeId: entry.row.resolvedEmployeeId as string,
-      areaId: importAreaId ?? null,
-    })));
-    if (!sourceFile || rows.length === 0 || !rows.some((row) => row.date >= today) || rows.some((row) => !row.employeeId)) {
-      setPlanPreview(null);
-      return undefined;
-    }
-    setPlanPreviewLoading(true);
-    void (async () => {
-      try {
-        const fileFingerprint = await fingerprintFile(sourceFile);
-        const result = await previewPlanImport({
-          fileFingerprint, employeeId: rows[0].employeeId, shifts: rows, areaId: importAreaId ?? null, importMode: 'team', sourceKind: 'TEAM_SCHEDULE_EXPORT',
-        });
-        if (!cancelled) setPlanPreview(result);
-      } catch {
-        if (!cancelled) setPlanPreview(null); // role without planning capability, or preview unavailable
-      } finally {
-        if (!cancelled) setPlanPreviewLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [preview, sourceFile, importAreaId]);
 
   useEffect(() => {
     if (isOpen) {
@@ -752,8 +711,6 @@ export const TeamImportModal = ({
         };
       }));
       setPreview(entries);
-      decisionTouchedRef.current = false;
-      setFutureImportDecision('historical-only');
       setStep('preview');
     } catch (err) {
       console.error('Failed to build team import preview', err);
@@ -1309,17 +1266,6 @@ export const TeamImportModal = ({
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>{t('teamImport.previewErrors')}</div>
               </div>
             </div>
-            {(splitImportByOperationalDate(preview.flatMap((entry) => entry.newShifts)).future.length) > 0 && (
-              <FutureImportConsent
-                decision={futureImportDecision}
-                onChange={(decision) => { setError(''); chooseDecision(decision); }}
-                testId="team-import-future-consent"
-                historicalCount={splitImportByOperationalDate(preview.flatMap((entry) => entry.newShifts)).historical.length}
-                futureCount={splitImportByOperationalDate(preview.flatMap((entry) => entry.newShifts)).future.length}
-                preview={planPreview}
-                previewLoading={planPreviewLoading}
-              />
-            )}
             <div style={{ overflowY: 'auto', display: 'grid', gap: '6px', paddingRight: '4px', flex: 1, minHeight: 0 }}>
               {preview.map((entry) => (
                 <div

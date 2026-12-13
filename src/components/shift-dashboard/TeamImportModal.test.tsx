@@ -143,7 +143,7 @@ describe('TeamImportModal (role-aware: ADMIN/MANAGER multi-employee import)', ()
     expect(screen.getByText('También puedes elegir una imagen del cuadrante RIU para Ana Soler.')).toBeTruthy();
   });
 
-  it('keeps future-only historical validation local, clears it on draft choice, and rejects a zero-write success response', async () => {
+  it('publishes future-only rows automatically (no consent step) and rejects a zero-write success response', async () => {
     const futureShifts = Array.from({ length: 14 }, (_, index) => rosterShift(`2099-03-${String(index + 1).padStart(2, '0')}`));
     mockedDetectTeamRoster.mockReturnValue({
       employees: [{ key: 'future', externalEmployeeId: 'FUTURE-14', name: 'Ana Martinez', shifts: futureShifts }],
@@ -161,21 +161,13 @@ describe('TeamImportModal (role-aware: ADMIN/MANAGER multi-employee import)', ()
     fireEvent.change(input, { target: { files: [csvFile()] } });
 
     await waitFor(() => expect(screen.getByLabelText('Ana Martinez')).toBeTruthy());
-    // recognized employees are in scope by default ("Todos los empleados")
     fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
     await waitFor(() => expect(screen.getByText('Resumen antes de importar')).toBeTruthy());
 
-    expect(screen.queryByRole('radio', { name: /Importar solo los turnos anteriores/ })).toBeNull(); // future-only document
-    const draft = screen.getByRole('radio', { name: /Añadir los turnos a Planificación/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Importar' }));
-    await waitFor(() => expect(screen.getByText(/No hay turnos históricos que importar/)).toBeTruthy());
-    expect(mockedConfirmRemoteFutureImport).not.toHaveBeenCalled();
-
-    fireEvent.click(draft);
-    expect(screen.queryByText(/No hay turnos históricos que importar/)).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Importar' }));
     await waitFor(() => expect(mockedConfirmRemoteFutureImport).toHaveBeenCalledTimes(1));
-    expect(mockedConfirmRemoteFutureImport.mock.calls[0][0]).toMatchObject({ futureConsent: 'historical-and-plan', shifts: expect.any(Array) });
+    expect(mockedConfirmRemoteFutureImport.mock.calls[0][0]).toMatchObject({ futureConsent: 'historical-and-auto-publish', shifts: expect.any(Array) });
     expect(screen.queryByText('Importación completada')).toBeNull();
     expect(screen.getByText('No se pudieron guardar los turnos importados en la base de datos. Inténtalo de nuevo.')).toBeTruthy();
     expect(onImported).not.toHaveBeenCalled();

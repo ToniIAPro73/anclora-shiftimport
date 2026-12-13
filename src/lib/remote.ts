@@ -1,6 +1,6 @@
 import { Shift } from './types';
 import type { ContractEvaluation, DayProvenance, StatsBucket } from './effective-calendar.js';
-import { apiFetch } from './session';
+import { ApiError, apiFetch } from './session';
 import { getShiftType } from './shifts';
 import { shiftTypeCountsAsWork } from './shift-types';
 
@@ -1139,10 +1139,21 @@ export async function confirmRemoteFutureImport(input: {
   /** Annotations (DCF, observations) of every row of the document. */
   annotations?: Array<{ date: string; kind: 'DCF' | 'COMMENT'; text?: string; startTime?: string | null; endTime?: string | null }>;
 }): Promise<FutureImportResult> {
-  return apiFetch<FutureImportResult>('/api/imports/confirm-split', {
+  const send = (futureConsent: FutureImportConsent) => apiFetch<FutureImportResult>('/api/imports/confirm-split', {
     method: 'POST',
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, futureConsent }),
   });
+  try {
+    return await send(input.futureConsent);
+  } catch (error) {
+    // Future rows are published automatically. When this deployment has auto-publication off or the actor cannot publish
+    // every employee of the file, the server refuses BEFORE writing anything: the same import is kept as a planning draft.
+    if (input.futureConsent === 'historical-and-auto-publish' && error instanceof ApiError
+      && (error.code === 'AUTO_PUBLISH_UNAVAILABLE' || error.code === 'AUTO_PUBLISH_FORBIDDEN')) {
+      return send('historical-and-plan');
+    }
+    throw error;
+  }
 }
 
 /** Read-only comparison of incoming information with CURRENT and Planning drafts (no writes). PLANNER+ only. */

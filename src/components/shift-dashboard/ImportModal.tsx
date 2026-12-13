@@ -32,12 +32,10 @@ import { classifyImportChanges, semanticShiftFingerprint } from '../../lib/impor
 import { AssistantCompletion, ProfileAssistantPanel } from './ProfileAssistantPanel';
 import { AssistantAnswers, buildProfileFromTokenMeanings, buildCodeOverridesFromAnswers } from '../../ingestion/assistant';
 import { STATE_CHIP_STYLES, STATE_I18N_KEYS } from './import-state-copy';
-import { previewPlanImport, RemoteArea } from '../../lib/remote';
-import type { PlanImportPreview } from '../../lib/remote';
+import { RemoteArea } from '../../lib/remote';
 import { fingerprintFile } from '../../lib/file-fingerprint';
 import { decisionIncludesFuture, deriveEffectiveTemporalSummary, splitImportByOperationalDate } from '../../lib/import-temporal';
 import type { FutureImportDecision } from '../../lib/import-temporal';
-import { FutureImportConsent } from './FutureImportConsent';
 import { SourceIdentityPanel, type ResolvedSourceEmployee } from './SourceIdentityPanel';
 import type { DocumentAnalysisResult, ImportSourceInfo } from '../../ingestion/parsers/file';
 
@@ -389,17 +387,10 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
   const [selfNotFound, setSelfNotFound] = useState(false);
   const [selfAmbiguous, setSelfAmbiguous] = useState(false);
   const [selfImportSummary, setSelfImportSummary] = useState<SelfImportSummary | null>(null);
-  const [futureImportDecision, setFutureImportDecision] = useState<FutureImportDecision>('historical-only');
-  const [planPreview, setPlanPreview] = useState<PlanImportPreview | null>(null);
-  const [planPreviewLoading, setPlanPreviewLoading] = useState(false);
-  // Auto-publication is offered (and pre-selected, F1 defaults) only when the server simulated it for this actor and file.
-  const decisionTouchedRef = useRef(false);
-  const chooseDecision = (decision: FutureImportDecision) => { decisionTouchedRef.current = true; setFutureImportDecision(decision); };
-  useEffect(() => {
-    const eligible = Boolean(planPreview && typeof planPreview.autoPublish === 'object' && planPreview.autoPublish.eligible);
-    if (eligible && !decisionTouchedRef.current && futureImportDecision === 'historical-only') setFutureImportDecision('historical-and-auto-publish');
-    if (!eligible && !planPreviewLoading && futureImportDecision === 'historical-and-auto-publish') setFutureImportDecision('historical-and-plan');
-  }, [planPreview, planPreviewLoading, futureImportDecision]);
+  // Future rows of a planning import are published automatically (no consent step). The server keeps them as a draft when
+  // this deployment or actor cannot publish (see confirmRemoteFutureImport). A self-import never writes future rows.
+  const defaultFutureDecision: FutureImportDecision = identityLocked ? 'historical-only' : 'historical-and-auto-publish';
+  const [futureImportDecision, setFutureImportDecision] = useState<FutureImportDecision>(defaultFutureDecision);
   // CX-F01: on narrow viewports the file/identity block ate all the fixed
   // modal height, leaving 0px for the shifts list (audit: five rows in the
   // DOM, list measuring 0px). Collapsed by default so review has room;
@@ -480,26 +471,6 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
     };
   }, [parsedShifts]);
 
-  // Read-only simulation of what confirming would do for the employee the document resolves to (planning roles only, never self-import).
-  useEffect(() => {
-    let cancelled = false;
-    if (identityLocked || !file || !sourceEmployee || temporalSummary.future === 0) { setPlanPreview(null); return undefined; }
-    const rows = [...temporalSummary.historicalRows, ...temporalSummary.futureRows].map((row) => ({ ...toDomainShift(row), employeeId: sourceEmployee.id, areaId: importAreaId ?? null }));
-    setPlanPreviewLoading(true);
-    void (async () => {
-      try {
-        const result = await previewPlanImport({
-          fileFingerprint: await fingerprintFile(file), employeeId: sourceEmployee.id, shifts: rows, areaId: importAreaId ?? null, importMode: 'individual',
-        });
-        if (!cancelled) setPlanPreview(result);
-      } catch {
-        if (!cancelled) setPlanPreview(null); // no planning capability or preview unavailable: only the plan option is offered
-      } finally {
-        if (!cancelled) setPlanPreviewLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [identityLocked, file, sourceEmployee, temporalSummary, importAreaId]);
 
   const importDiff = useMemo(() => {
     if (!diffReady) return null;
@@ -683,9 +654,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
     setAuthError(false);
     setSelfNotFound(false);
     setSelfAmbiguous(false);
-    decisionTouchedRef.current = false;
-    setPlanPreview(null);
-    setFutureImportDecision('historical-only');
+    setFutureImportDecision(defaultFutureDecision);
     setColorResolutions({});
     setScanTime(null);
     setAnalysis(null);
@@ -862,6 +831,15 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
     setScanTime(null);
     if (!(riuImageAreaId && classifyDocument(initialFile) === 'image')) void runAnalysis(initialFile);
   }, [isOpen, initialFile, runAnalysis, riuImageAreaId]);
+
+  // A RIU roster image is read as soon as the roster name is known (prefilled from the target employee), like any other
+  // document: no extra "process" click. Once per file; a failed read stays on screen and can be retried manually.
+  const riuAutoReadRef = useRef<File | null>(null);
+  useEffect(() => {
+    if (!isOpen || !isRiuImage || !file || !riuSourceName.trim() || loading || analysis || riuAutoReadRef.current === file) return;
+    riuAutoReadRef.current = file;
+    void runAnalysis(file);
+  }, [isOpen, isRiuImage, file, riuSourceName, loading, analysis, runAnalysis]);
 
   // The assistant needs the positioned items + item-level analysis, which
   // DocumentAnalysisResult intentionally does not carry; derive them lazily
@@ -2041,28 +2019,13 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
                 >
                   {t(temporalSummary.historical > 0 ? 'importModal.selfFutureMixed' : 'importModal.selfFutureOnly')}
                 </div>
-              ) : (
-                <FutureImportConsent
-                  decision={futureImportDecision}
-                  onChange={chooseDecision}
-                  testId="import-future-consent"
-                  historicalCount={temporalSummary.historical}
-                  futureCount={temporalSummary.future}
-                  preview={planPreview}
-                  previewLoading={planPreviewLoading}
-                />
-              )
+              ) : null
             )}
 
             {diffReady && importDiff && parsedShifts.length > 0 && actionableCount === 0 && !hasUnresolvedColors && !diagnosisBlocking && (
               temporalSummary.historical === 0 && temporalSummary.future > 0 && futureImportDecision === 'historical-only' ? (
                 <p role="status" style={{ margin: '8px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', textAlign: 'center' }}>
                   {t('importModal.noHistoricalInFile')}
-                </p>
-              ) : temporalSummary.future > 0 && !identityLocked && !decisionIncludesFuture(futureImportDecision) ? (
-                // MIXED file whose earlier rows already exist: the import is not empty, the future rows await consent.
-                <p role="status" data-testid="import-future-choice-pending" className="import-modal-review-notice" style={{ margin: '8px 0 0', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', textAlign: 'center' }}>
-                  {t('importModal.futureChoicePending', { count: temporalSummary.future })}
                 </p>
               ) : (
                 <div role="alert" className="import-modal-review-notice" style={{ margin: '8px 0 0', textAlign: 'center' }}>
