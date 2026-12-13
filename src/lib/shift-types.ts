@@ -46,6 +46,10 @@ export const DEFAULT_SHIFT_TYPES: ShiftTypeDefinition[] = [
     category: 'work', timed: true, allDay: false, exclusive: false, contributesWorkedTime: true, contributesAbsenceTime: false,
   },
   {
+    id: 'Comida', label: 'Comida', shortLabel: 'Comida', color: '#0f766e', countsAsWork: false,
+    category: 'break', timed: true, allDay: false, exclusive: false, contributesWorkedTime: false, contributesAbsenceTime: false,
+  },
+  {
     id: 'Libre', label: 'Libre', shortLabel: 'Libres', color: '#ef4444', countsAsWork: false,
     category: 'absence', timed: false, allDay: true, exclusive: true, contributesWorkedTime: false, contributesAbsenceTime: false,
   },
@@ -72,6 +76,8 @@ export const FALLBACK_SHIFT_TYPE_COLOR = '#3b82f6';
 const DEFAULT_SHIFT_TYPE_ALIASES: Record<string, string> = {
   regular: 'Regular',
   trabajo: 'Regular',
+  comida: 'Comida',
+  lunch: 'Comida',
   libre: 'Libre',
   'día libre': 'Libre',
   'dia libre': 'Libre',

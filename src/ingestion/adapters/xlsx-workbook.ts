@@ -400,6 +400,7 @@ export async function parseXlsxTeamWorkbook(file: File, options?: { styleMapping
     const areaCol = findHeaderColumnIndex(table.headers, 'area');
     const areaCodeCol = findHeaderColumnIndex(table.headers, 'areaCode');
     const notesCol = findHeaderColumnIndex(table.headers, 'notes');
+    const splitShift = table.headers.some((header) => header.trim().toLowerCase() === 'tramo');
 
     table.rows.forEach((row, index) => {
       allRows.push({
@@ -417,6 +418,7 @@ export async function parseXlsxTeamWorkbook(file: File, options?: { styleMapping
         areaCode: areaCodeCol !== null ? (row[areaCodeCol] ?? '') : undefined,
         notes: notesCol !== null ? (row[notesCol] ?? '') : undefined,
         sourceRef: `${sheet.name}!row${index + 2}`,
+        splitShift,
       });
     });
     sheets.push({ sheetName: sheet.name, status: 'processed', rowCount: table.rows.length });

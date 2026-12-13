@@ -33,6 +33,7 @@ const FIELD_TAGS: Record<keyof StructuredShiftRow, string[]> = {
   endTime: ['endTime', 'end'],
   notes: ['notes', 'notas'],
   sourceRef: [],
+  splitShift: [],
 };
 
 function childText(element: Element, tags: string[]): string {

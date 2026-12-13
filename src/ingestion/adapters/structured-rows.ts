@@ -14,7 +14,7 @@
  */
 import { ParsedCalendarShift } from '../../lib/import-types';
 import { IngestionErrorCode } from '../../lib/ingestion-errors';
-import { isDayOffCode, resolveShiftTypeId, shiftTypeCountsAsWork } from '../../lib/shift-types';
+import { getShiftTypeSemantics, isDayOffCode, resolveShiftTypeId } from '../../lib/shift-types';
 import { normalizeTimeToken } from '../core/normalize';
 import { parseTableDate } from '../tabular-assistant';
 import { isExplicitlyIgnoredCode } from '../core/ignored-codes';
@@ -34,6 +34,8 @@ export interface StructuredShiftRow {
   notes?: string;
   /** Provenance for diagnostics (sheet name, array index, element position). */
   sourceRef?: string;
+  /** Explicit multi-segment worksheet. Standard roster rows still deduplicate by day. */
+  splitShift?: boolean;
 }
 
 export interface RowDiagnostic {
@@ -102,7 +104,7 @@ export function normalizeStructuredRows(rows: StructuredShiftRow[]): StructuredN
     }
     const resolvedType = rawType ? (resolveShiftTypeId(rawType) ?? (isDayOffCode(rawType) ? 'Libre' : null)) : null;
     const shiftType = resolvedType || rawType || (hasStart && hasEnd ? 'Regular' : 'Libre');
-    const requiresTimes = shiftTypeCountsAsWork(shiftType);
+    const requiresTimes = getShiftTypeSemantics(shiftType).timed;
 
     if (hasStart !== hasEnd || (requiresTimes && !hasStart && !hasEnd)) {
       diagnostics.push({
@@ -123,7 +125,10 @@ export function normalizeStructuredRows(rows: StructuredShiftRow[]): StructuredN
       dedupeSet = new Set();
       seenDates.set(key, dedupeSet);
     }
-    if (dedupeSet.has(date)) {
+    const startTime = hasStart ? normalizeTimeToken(startRaw) : '';
+    const endTime = hasEnd ? normalizeTimeToken(endRaw) : '';
+    const record = row.splitShift && hasStart && hasEnd ? JSON.stringify([date, startTime, endTime, shiftType]) : date;
+    if (dedupeSet.has(record)) {
       diagnostics.push({
         code: 'DUPLICATE_RECORD',
         severity: 'warning',
@@ -134,10 +139,7 @@ export function normalizeStructuredRows(rows: StructuredShiftRow[]): StructuredN
       });
       continue;
     }
-    dedupeSet.add(date);
-
-    const startTime = hasStart ? normalizeTimeToken(startRaw) : '';
-    const endTime = hasEnd ? normalizeTimeToken(endRaw) : '';
+    dedupeSet.add(record);
     // Only registry-known codes (Regular/Libre/Vacaciones/Extras/custom
     // org aliases) are resolved; an org-specific work-shift label (M, T,
     // X1, ...) that isn't in the registry is NOT flagged as "unknown" here

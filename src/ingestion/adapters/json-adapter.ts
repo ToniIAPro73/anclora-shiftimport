@@ -29,6 +29,7 @@ const FIELD_ALIASES: Record<keyof StructuredShiftRow, string[]> = {
   endTime: ['endtime', 'end', 'to'],
   notes: ['notes', 'notas', 'comment'],
   sourceRef: [],
+  splitShift: [],
 };
 
 function lookup(record: JsonRecord, field: keyof StructuredShiftRow): string {

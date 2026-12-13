@@ -11,6 +11,7 @@ const FULL_DAY_TYPES = new Set([...AREA_REST_TYPES, ...GLOBAL_ABSENCE_FULL_DAY_T
 export function canonicalShiftType(value) {
   const type = String(value ?? '').trim();
   const normalized = type.toLowerCase();
+  if (normalized === 'comida' || normalized === 'lunch') return 'Comida';
   if (ABSENCE_TYPES.has(normalized)) return 'Ausencia';
   if (AREA_REST_TYPES.has(normalized)) return 'Libre';
   if (normalized === 'vac' || normalized === 'vac.') return 'Vacaciones';
@@ -27,14 +28,15 @@ export function getShiftSemantics({ shiftType, countsAsWork, startTime, endTime 
   const normalized = type.toLowerCase();
   const hasTimes = Boolean(resolvedStartTime && resolvedEndTime);
   const isAbsence = ABSENCE_TYPES.has(normalized);
-  const allDay = FULL_DAY_TYPES.has(normalized) || (!hasTimes && !isAbsence && resolvedCountsAsWork === false);
-  const timed = isAbsence || hasTimes || resolvedCountsAsWork === true;
+  const isMeal = normalized === 'comida';
+  const allDay = FULL_DAY_TYPES.has(normalized) || (!hasTimes && !isAbsence && !isMeal && resolvedCountsAsWork === false);
+  const timed = isMeal || isAbsence || hasTimes || resolvedCountsAsWork === true;
   return {
     type,
     timed,
     allDay,
     exclusive: allDay,
-    contributesWorkedTime: resolvedCountsAsWork !== false && !isAbsence && !FULL_DAY_TYPES.has(normalized),
+    contributesWorkedTime: resolvedCountsAsWork !== false && !isAbsence && !isMeal && !FULL_DAY_TYPES.has(normalized),
     contributesAbsenceTime: isAbsence,
   };
 }

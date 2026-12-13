@@ -20,7 +20,7 @@ setupLocalStorageMock();
 describe('configurable shift type registry', () => {
   it('defaults are neutral and company-agnostic', () => {
     const ids = getShiftTypes().map((type) => type.id);
-    expect(ids).toEqual(['Regular', 'Libre', 'Vacaciones', 'Baja', 'Ausencia', 'Extras']);
+    expect(ids).toEqual(['Regular', 'Comida', 'Libre', 'Vacaciones', 'Baja', 'Ausencia', 'Extras']);
     expect(ids).not.toContain('JT');
   });
 

@@ -352,6 +352,7 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
   const [selectedPeriod, setSelectedPeriod] = useState(String(initialContext.month));
   const [riuSourceName, setRiuSourceName] = useState('');
   const [riuImageError, setRiuImageError] = useState(false);
+  const [riuExcelError, setRiuExcelError] = useState(false);
   const isRiuImage = Boolean(riuImageAreaId && file && classifyDocument(file) === 'image');
 
   // Area the import will be registered under: inherited from the dashboard
@@ -1503,6 +1504,39 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
               </label>
             )}
             {isRiuImage && riuImageError && <p role="alert">{t('importModal.riuImageError')}</p>}
+            {isRiuImage && !loading && parsedShifts.length > 0 && (
+              <button
+                type="button"
+                className="btn-outline"
+                disabled={interactionLocked}
+                onClick={async () => {
+                  setRiuExcelError(false);
+                  try {
+                    const { buildRiuWorkbook } = await import('../../ingestion/adapters/riu-workbook');
+                    const shifts = parsedShifts.filter((shift) => shift.isValid !== false);
+                    const externalId = employeePreset?.externalId ?? '';
+                    const buffer = await buildRiuWorkbook(shifts, {
+                      name: employeePreset?.name || riuSourceName.trim(),
+                      externalId,
+                      area: areas.find((area) => area.id === riuImageAreaId)?.name ?? '',
+                    });
+                    const months = shifts.map((shift) => shift.date.slice(0, 7)).sort();
+                    const link = document.createElement('a');
+                    link.href = URL.createObjectURL(new Blob([buffer], {
+                      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    }));
+                    link.download = `Turnos_RIU_${externalId || 'empleado'}_${months[0]}_${months.at(-1)}.xlsx`;
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(link.href), 0);
+                  } catch {
+                    setRiuExcelError(true);
+                  }
+                }}
+              >
+                {t('importModal.riuExcelDownload')}
+              </button>
+            )}
+            {isRiuImage && riuExcelError && <p role="alert">{t('importModal.riuExcelError')}</p>}
 
 
             <div style={{ minWidth: 0, width: '100%', flexShrink: 0 }}>

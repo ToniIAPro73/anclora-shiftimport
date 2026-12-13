@@ -2116,6 +2116,8 @@ const translations: Record<Locale, TranslationTree> = {
       selfAmbiguous: 'Hemos encontrado varias coincidencias posibles para tus turnos.',
       selfAmbiguousHint: 'Necesitamos una identificación inequívoca antes de importar. Revisa el documento y vuelve a intentarlo.',
       selfImportFutureExcluded: '{{count}} turnos propios con fecha futura no se importarán en el autoservicio.',
+      riuExcelDownload: 'Descargar Excel',
+      riuExcelError: 'No se pudo generar el Excel. Inténtalo de nuevo.',
       riuImageSourceName: 'Nombre del empleado tal como aparece en el cuadrante RIU',
       riuImageError: 'No se pudo leer el cuadrante RIU. Comprueba el nombre, el año y que la imagen contiene ambos meses completos.',
       plannerEmployeeUnavailable: 'Este empleado no está disponible en tu ámbito de trabajo. No puedes continuar con esta importación.',
@@ -4812,6 +4814,8 @@ const translations: Record<Locale, TranslationTree> = {
       selfAmbiguous: 'We found multiple possible matches for your shifts.',
       selfAmbiguousHint: 'We need an unambiguous identity before importing. Check the document and try again.',
       selfImportFutureExcluded: '{{count}} of your future shifts will not be imported through self-service.',
+      riuExcelDownload: 'Download Excel',
+      riuExcelError: 'The Excel file could not be generated. Try again.',
       riuImageSourceName: 'Employee name as printed on the RIU roster',
       riuImageError: 'The RIU roster could not be read. Check the name, year and that the image contains both complete months.',
       plannerEmployeeUnavailable: 'This employee is not available in your work scope. You cannot continue with this import.',
@@ -5477,6 +5481,7 @@ export function translate(locale: Locale, key: string, vars?: Record<string, str
  */
 const DEFAULT_TYPE_LABELS: Record<string, { es: string; en: string }> = {
   Regular: { es: 'Regular', en: 'Regular' },
+  Comida: { es: 'Comida', en: 'Lunch' },
   Libre: { es: 'Día libre', en: 'Day off' },
   'Día libre': { es: 'Día libre', en: 'Day off' },
   'Dia libre': { es: 'Día libre', en: 'Day off' },

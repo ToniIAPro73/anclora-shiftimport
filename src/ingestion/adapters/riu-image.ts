@@ -42,8 +42,8 @@ export function expandRiuDays(days: Day[], format: string): ParsedCalendarShift[
     if (holiday || weekday === 0 || weekday === 6) return [];
     const [start1, end1, start2, end2] = guard ? HOURS.guard
       : guardWeeks.has(monday(date)) ? HOURS.guardWeek : weekday === 5 ? HOURS.friday : HOURS.regular;
-    return [[start1, end1], [start2, end2]].map(([startTime, endTime]) => ({
-      date: date.toISOString().slice(0, 10), startTime, endTime, shiftType: 'Regular',
+    return [[start1, end1, 'Regular'], [end1, start2, 'Comida'], [start2, end2, 'Regular']].map(([startTime, endTime, shiftType]) => ({
+      date: date.toISOString().slice(0, 10), startTime, endTime, shiftType,
       sourceFormat: format, origin: 'IMP', rawText: guard ? 'X' : '', isValid: true, confidence: 1,
     }));
   });
