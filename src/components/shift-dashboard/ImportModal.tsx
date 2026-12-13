@@ -356,6 +356,13 @@ export const ImportModal = ({ isOpen, onClose, onConfirmImport, initialContext, 
   const [riuImageError, setRiuImageError] = useState(false);
   const [riuExcelError, setRiuExcelError] = useState(false);
   const isRiuImage = Boolean(riuImageAreaId && file && classifyDocument(file) === 'image');
+  // The RIU roster prints the employee name as stored in the app: prefill it, the user can still edit it.
+  const riuPrefilledFileRef = useRef<File | null>(null);
+  useEffect(() => {
+    if (!isRiuImage || !file || riuPrefilledFileRef.current === file) return;
+    riuPrefilledFileRef.current = file;
+    if (employeePreset?.name) setRiuSourceName((current) => current || employeePreset.name);
+  }, [isRiuImage, file, employeePreset?.name]);
 
   // Area the import will be registered under: inherited from the dashboard
   // context, re-targetable only when allowAreaChoice (ADMIN, 2+ areas).
