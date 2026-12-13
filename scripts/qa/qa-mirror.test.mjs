@@ -65,11 +65,12 @@ describe('buildMirror', () => {
   });
 });
 
-function fakeDb({ orgName, members, sourceRows = [{ id: SRC, name: 'ShiftImport' }] }) {
+function fakeDb({ orgName, members, outside = [], sourceRows = [{ id: SRC, name: 'ShiftImport' }] }) {
   return {
     async query(sql) {
       if (sql.includes('FROM organizations WHERE name = ANY')) return { rows: sourceRows };
       if (sql.includes('FROM organizations WHERE id')) return { rows: orgName ? [{ id: TARGET, name: orgName }] : [] };
+      if (sql.includes('m.organization_id <>')) return { rows: outside };
       if (sql.includes('FROM memberships')) return { rows: members.map((email) => ({ email })) };
       throw new Error(`unexpected query ${sql}`);
     },
@@ -89,6 +90,10 @@ describe('assertQaOrganization (write guard)', () => {
   });
   it('refuses when a real human is a member', async () => {
     await expect(assertQaOrganization(fakeDb({ orgName: okName, members: [QA_IDENTITY, 'persona@gmail.com'] }), TARGET)).rejects.toThrow(/non-synthetic/);
+  });
+  it('refuses when a synthetic QA principal also belongs to another organization (R4)', async () => {
+    const outside = [{ email: QA_IDENTITY, organization_id: SRC }];
+    await expect(assertQaOrganization(fakeDb({ orgName: okName, members: [QA_IDENTITY], outside }), TARGET)).rejects.toThrow(/outside the QA mirror/);
   });
   it('refuses when the QA identity is not a member', async () => {
     await expect(assertQaOrganization(fakeDb({ orgName: okName, members: ['other@anclora.test'] }), TARGET)).rejects.toThrow(/not a member/);

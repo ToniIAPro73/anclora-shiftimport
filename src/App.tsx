@@ -677,8 +677,9 @@ function App() {
     if (isImporting) {
       return;
     }
+    let idpLogoutUrl: string | null = null;
     try {
-      await logout();
+      idpLogoutUrl = await logout();
     } catch (error) {
       // Server-side invalidation failed (offline, 5xx): the user intent is
       // still "leave", so the local transition happens regardless. A later
@@ -687,6 +688,8 @@ function App() {
       console.error('Logout failed', error);
     }
     await resetToUnauthenticated(loginEmailHint);
+    // Sessions opened with Anclora Identity also end the central session; the local sign-out above never waits for it.
+    if (idpLogoutUrl) window.location.assign(idpLogoutUrl);
   }, [isImporting, resetToUnauthenticated]);
 
   // A 401 on any authenticated API call means the session died server-side

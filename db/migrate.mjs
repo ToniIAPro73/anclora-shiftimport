@@ -627,6 +627,8 @@ export const MIGRATION_SENTINELS = {
     cat.routines.has('check_operational_person_link_validity'),
   '0052_calendar_change_optional_reason.sql': (cat) =>
     Boolean(cat.constraintDefs?.get('calendar_changes_reason_check')?.includes('IS NULL')),
+  '0053_identity_links.sql': (cat) =>
+    cat.tables.has('identity_links') && cat.indexes.has('identity_links_issuer_subject_idx') && cat.indexes.has('identity_links_user_issuer_idx'),
 };
 
 /**

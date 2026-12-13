@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { login, register, SessionInfo } from '../lib/session';
+import { getIdentityStatus, login, register, SessionInfo } from '../lib/session';
 import { useI18n } from '../lib/use-i18n';
 import { navigate } from '../lib/route';
 import { PasswordInput } from './ui/PasswordInput';
@@ -31,6 +31,7 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [identityEnabled, setIdentityEnabled] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -41,6 +42,19 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
     }
     // Session-conflict handoff from the invitation-accept screen: the email
     // is prefilled, the password never is — the user must authenticate fresh.
+    // Anclora Identity: `?identity=qa` opens the staged QA channel; any other value is an error code from the callback.
+    const identityParam = params.get('identity');
+    if (identityParam && identityParam !== 'qa') {
+      const known = ['not_linked', 'no_local_account', 'not_enabled', 'email_unverified', 'cancelled', 'invalid_state', 'account_unavailable'];
+      const key = ({
+        not_linked: 'auth.identityNotLinked', no_local_account: 'auth.identityNoLocalAccount', not_enabled: 'auth.identityNotEnabled',
+        email_unverified: 'auth.identityEmailUnverified', cancelled: 'auth.identityCancelled', invalid_state: 'auth.identityInvalidState',
+        account_unavailable: 'auth.identityAccountUnavailable',
+      } as Record<string, string>)[identityParam];
+      setError(known.includes(identityParam) && key ? t(key) : t('auth.identityGeneric'));
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    void getIdentityStatus(identityParam === 'qa' ? 'qa' : null).then(setIdentityEnabled);
     const emailHint = params.get('email');
     if (emailHint) {
       setEmail(emailHint);
@@ -190,6 +204,9 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
         <div className="auth-social-separator">
           <span>{t('auth.socialAccess')}</span>
         </div>
+        {identityEnabled && (
+          <a className="auth-social auth-identity" href="/api/auth/identity/start">{t('auth.identityContinue')}</a>
+        )}
         <div className="auth-social-row">
           <a className="auth-social" href="/api/auth/oauth/google/start">Google</a>
           <a className="auth-social" href="/api/auth/oauth/github/start">GitHub</a>

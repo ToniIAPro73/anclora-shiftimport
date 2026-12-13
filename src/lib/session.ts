@@ -325,13 +325,50 @@ export async function resetPassword(token: string, newPassword: string): Promise
   });
 }
 
-export async function logout(): Promise<void> {
+/** Returns the Anclora Identity end-session URL when this session was opened through Identity. */
+export async function logout(): Promise<string | null> {
   try {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
+    const result = await apiFetch<{ ok?: boolean; idpLogoutUrl?: string }>('/api/auth/logout', { method: 'POST' });
+    return typeof result?.idpLogoutUrl === 'string' ? result.idpLogoutUrl : null;
   } finally {
     // The org header is tab-local auth context: it must be dropped even when
     // the server call fails, or subsequent guest-mode calls would keep
     // sending a stale organization id.
     setRequestOrganizationId(null);
   }
+}
+
+/** Anclora Identity integration (all calls are inert/404 while the server switch is off). */
+export interface IdentityLinkState {
+  available: boolean;
+  linked: boolean;
+  identityEmail: string | null;
+  canUnlink: boolean;
+}
+
+export async function getIdentityStatus(channel?: string | null): Promise<boolean> {
+  try {
+    const query = channel ? `?channel=${encodeURIComponent(channel)}` : '';
+    const result = await apiFetch<{ enabled?: boolean }>(`/api/auth/identity/status${query}`);
+    return result.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getIdentityLinkState(): Promise<IdentityLinkState | null> {
+  try {
+    return await apiFetch<IdentityLinkState>('/api/auth/identity/link-state');
+  } catch {
+    return null;
+  }
+}
+
+export async function startIdentityLink(): Promise<string> {
+  const result = await apiFetch<{ url: string }>('/api/auth/identity/link-start', { method: 'POST' });
+  return result.url;
+}
+
+export async function unlinkIdentity(): Promise<void> {
+  await apiFetch('/api/auth/identity/unlink', { method: 'POST' });
 }

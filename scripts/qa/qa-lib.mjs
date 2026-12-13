@@ -163,5 +163,20 @@ export async function assertQaOrganization(client, organizationId) {
   if (!members.includes(QA_IDENTITY)) throw new Error('QA GUARD: QA identity is not a member');
   const foreign = members.filter((email) => !email.endsWith(QA_DOMAIN));
   if (foreign.length) throw new Error(`QA GUARD: ${foreign.length} non-synthetic membership(s) present`);
+  await assertQaPrincipalsConfined(client, organizationId);
   return org;
+}
+
+/**
+ * R4: the guard above only checks the destination. Every synthetic QA principal (@anclora.test, which
+ * includes the identity linked to Anclora Identity) must also belong to NO organization other than the
+ * QA mirror, so no tool, session or Identity login of a QA principal can ever reach the real tenant.
+ */
+export async function assertQaPrincipalsConfined(client, organizationId) {
+  const outside = (await client.query(
+    `SELECT u.email, m.organization_id FROM memberships m JOIN users u ON u.id = m.user_id
+      WHERE lower(u.email) LIKE $1 AND m.organization_id <> $2`,
+    [`%${QA_DOMAIN}`, organizationId],
+  )).rows;
+  if (outside.length) throw new Error(`QA GUARD: ${outside.length} synthetic QA membership(s) outside the QA mirror`);
 }

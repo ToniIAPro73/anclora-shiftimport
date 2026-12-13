@@ -53,7 +53,7 @@ beforeEach(() => {
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
-  mockedLogout.mockResolvedValue(undefined);
+  mockedLogout.mockResolvedValue(null);
   mockedListRemoteAreas.mockResolvedValue([]);
   mockedListRemoteScheduleVersions.mockResolvedValue([]);
 });

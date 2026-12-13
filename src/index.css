@@ -6496,6 +6496,7 @@ button[aria-busy='true'] {
   cursor: pointer;
 }
 .auth-social:hover { background: var(--glass-border); }
+.auth-identity { flex: none; width: 100%; box-sizing: border-box; border-color: var(--color-accent); }
 .auth-legal { margin: 0; font-size: 11px; color: var(--text-subtle); text-align: center; }
 .auth-legal a { color: var(--color-accent); }
 .auth-guest { margin-top: 2px; }

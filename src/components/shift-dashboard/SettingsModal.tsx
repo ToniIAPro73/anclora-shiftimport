@@ -1,3 +1,4 @@
+import { IdentityLinkSection } from './IdentityLinkSection';
 import { useState, useEffect, useCallback } from 'react';
 import { Settings, X, User, Users } from 'lucide-react';
 import { DEFAULT_USER_PROFILE, loadUserProfile, saveUserProfile, UserProfile } from '../../lib/profile';
@@ -248,6 +249,7 @@ function ProfileSection({
             />
           </div>
           {roleLine}
+          <IdentityLinkSection />
           <div>
             <button
               className="btn-gold"
@@ -292,6 +294,7 @@ function ProfileSection({
             </div>
           )}
           {roleLine}
+          <IdentityLinkSection />
           <div>
             <button
               className="btn-gold"
