@@ -26,7 +26,7 @@ import {
 } from '../../lib/remote';
 import { classifyImportChanges } from '../../lib/import-dedup';
 import { normalizeShiftTypeLabel } from '../../lib/shifts';
-import { shiftTypeCountsAsWork } from '../../lib/shift-types';
+import { getShiftTypeSemantics, shiftTypeCountsAsWork } from '../../lib/shift-types';
 import { Shift } from '../../lib/types';
 import { ApiError, isAdminRole, Role } from '../../lib/session';
 import { UpgradePrompt } from './UpgradePrompt';
@@ -115,11 +115,13 @@ type Step = 'upload' | 'select' | 'preview' | 'result';
 
 function toDomainShift(shift: DetectedTeamEmployee['shifts'][number], sourceFormat: string): Shift {
   const type = normalizeShiftTypeLabel(shift.shiftType ?? '') || 'Regular';
+  // Whole-day types (Día libre, Vacaciones, Baja) never carry hours.
+  const allDay = getShiftTypeSemantics(type).allDay;
   return {
     id: crypto.randomUUID(),
     date: shift.date,
-    startTime: shift.startTime,
-    endTime: shift.endTime,
+    startTime: allDay ? '' : shift.startTime,
+    endTime: allDay ? '' : shift.endTime,
     shiftType: type,
     countsAsWork: shiftTypeCountsAsWork(type),
     location: type,

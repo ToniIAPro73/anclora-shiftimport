@@ -159,11 +159,13 @@ function hasImportableShiftData(shift: ParsedCalendarShift): boolean {
 /** Maps a reviewed parsed row to the domain Shift the app persists. */
 function toDomainShift(shift: ParsedCalendarShift): Shift {
   const normalizedType = normalizeShiftTypeLabel(shift.shiftType ?? '');
+  // Whole-day types (Día libre, Vacaciones, Baja) never carry hours.
+  const allDay = getShiftTypeSemantics(normalizedType || 'Regular').allDay;
   return {
     id: crypto.randomUUID(),
     date: shift.date,
-    startTime: shift.startTime === '??:??' ? '' : shift.startTime,
-    endTime: shift.endTime === '??:??' ? '' : shift.endTime,
+    startTime: allDay || shift.startTime === '??:??' ? '' : shift.startTime,
+    endTime: allDay || shift.endTime === '??:??' ? '' : shift.endTime,
     shiftType: normalizedType || 'Regular',
     countsAsWork: shiftTypeCountsAsWork(normalizedType || 'Regular'),
     location: normalizedType || 'Regular',
