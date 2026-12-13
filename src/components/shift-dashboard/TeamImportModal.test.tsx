@@ -59,7 +59,13 @@ const mockedLoadRemoteShifts = vi.mocked(remote.loadRemoteShifts);
 function renderTeamImportModal(
   onImported: () => void = () => {},
   sessionRole: 'ADMIN' | 'EMPLOYEE' | 'PLANNER' = 'ADMIN',
-  options: { areas?: RemoteArea[]; currentAreaId?: string | null; allowAreaChoice?: boolean; currentPlan?: 'free' | 'personal' | 'team' | null } = {},
+  options: {
+    areas?: RemoteArea[];
+    currentAreaId?: string | null;
+    allowAreaChoice?: boolean;
+    currentPlan?: 'free' | 'personal' | 'team' | null;
+    riuImageEmployeeName?: string;
+  } = {},
 ) {
   return render(
     <I18nProvider>
@@ -72,6 +78,7 @@ function renderTeamImportModal(
         areas={options.areas ?? []}
         currentAreaId={options.currentAreaId ?? null}
         allowAreaChoice={options.allowAreaChoice ?? false}
+        riuImageEmployeeName={options.riuImageEmployeeName}
       />
     </I18nProvider>,
   );
@@ -130,6 +137,12 @@ const futureImportResult = (createdAssignmentCount: number, existingAssignmentCo
 });
 
 describe('TeamImportModal (role-aware: ADMIN/MANAGER multi-employee import)', () => {
+  it('shows the selected employee name in the RIU image hint', () => {
+    renderTeamImportModal(undefined, 'ADMIN', { riuImageEmployeeName: 'Ana Soler' });
+
+    expect(screen.getByText('También puedes elegir una imagen del cuadrante RIU para Ana Soler.')).toBeTruthy();
+  });
+
   it('keeps future-only historical validation local, clears it on draft choice, and rejects a zero-write success response', async () => {
     const futureShifts = Array.from({ length: 14 }, (_, index) => rosterShift(`2099-03-${String(index + 1).padStart(2, '0')}`));
     mockedDetectTeamRoster.mockReturnValue({
