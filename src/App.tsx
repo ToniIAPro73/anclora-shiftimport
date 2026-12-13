@@ -1836,7 +1836,11 @@ function App() {
     // and do not create another Import record or send an empty write request.
     // This also protects the flow when a second import is started after the
     // first one has already finished.
-    if (upserts.length === 0 && (identicalCount > 0 || excludedSchedulingCount > 0)) {
+    const futureUpserts = session.role !== 'EMPLOYEE' && futureImportDecision !== 'historical-only'
+      ? schedulingIncoming
+      : [];
+    // Future rows accepted for planning are still work to do even when every historical row already exists.
+    if (upserts.length === 0 && futureUpserts.length === 0 && (identicalCount > 0 || excludedSchedulingCount > 0)) {
       if (excludedSchedulingCount > 0) {
         const reason = session.role === 'EMPLOYEE' ? 'SELF_FUTURE_ROWS_EXCLUDED' : 'FUTURE_ROWS_NOT_CONFIRMED';
         const outcome: ImportOutcomeReport = {
@@ -1867,9 +1871,6 @@ function App() {
       return false;
     }
 
-    const futureUpserts = session.role !== 'EMPLOYEE' && futureImportDecision !== 'historical-only'
-      ? schedulingIncoming
-      : [];
     const historicalUpserts = upserts;
     const requiresPlanningImport = futureUpserts.length > 0;
 
@@ -3021,8 +3022,13 @@ function App() {
           lockedEmployeeId={session?.employeeId ?? null}
           userId={session?.user.id ?? null}
           organizationId={session?.organizationId ?? null}
-          riuImageAreaId={session?.role === 'EMPLOYEE' && riuImageEmployee
-            ? riuArea?.id : adminIndividualImport?.riuImageAreaId}
+          riuImageAreaId={session?.role === 'EMPLOYEE'
+            ? (riuImageEmployee ? riuArea?.id : undefined)
+            // Any individual import whose target is an active RIU employee accepts RIU roster images, also when the
+            // modal was opened from a spreadsheet and the image is uploaded afterwards.
+            : adminIndividualImport?.riuImageAreaId ?? (isRiuImageTarget(
+              employees.find((employee) => employee.id === adminIndividualImport?.employeeId) ?? null,
+            ) ? riuArea?.id : undefined)}
           isAuthenticated={Boolean(session)}
           areas={activeAreas}
           currentAreaId={effectiveAreaId}
