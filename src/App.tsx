@@ -2282,8 +2282,12 @@ function App() {
   const riuArea = activeOrganizationName.trim().toLowerCase() === 'mindata-riu'
     ? activeAreas.find((area) => area.code?.trim().toUpperCase() === 'RIU')
     : undefined;
-  const riuImageEmployee = riuArea && viewedEmployee?.status === 'active'
-    && viewedEmployee.areaId === riuArea.id ? viewedEmployee : null;
+  const isRiuImageTarget = (employee: typeof viewedEmployee) => Boolean(riuArea && employee?.status === 'active'
+    && employee.areaId === riuArea.id);
+  // RIU image import targets the employee selected in the dashboard; with no
+  // selection (team view) it falls back to the session's own linked employee.
+  const riuImageEmployee = isRiuImageTarget(viewedEmployee) ? viewedEmployee
+    : !viewedEmployee && isRiuImageTarget(linkedSelfEmployee) ? linkedSelfEmployee : null;
   const viewedEmployeeArea = viewedEmployee?.areaId
     ? activeAreas.find((area) => area.id === viewedEmployee.areaId) ?? null
     : null;
