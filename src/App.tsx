@@ -1995,7 +1995,18 @@ function App() {
             setAppFeedback({ kind: 'alert', message: t('importConflict.importSaveFailed') });
             return false;
           }
-          setImportResult({
+          if (futureResult.plan?.autoPublished) {
+            // Automatic publication: the weeks are already live, so there is nothing to review — a short notice, no modal.
+            const draftWeeks = futureResult.future.draftWeekCount ?? 0;
+            setAppToast({
+              tone: 'success',
+              message: t(draftWeeks > 0 ? 'importModal.autoPublishedToastWithDrafts' : 'importModal.autoPublishedToast', {
+                count: futureResult.future.publishedShiftCount,
+                weeks: futureResult.future.publishedWeekCount,
+                drafts: draftWeeks,
+              }),
+            });
+          } else setImportResult({
             status: 'COMPLETED',
             historical: {
               submittedCount: historicalUpserts.length,
