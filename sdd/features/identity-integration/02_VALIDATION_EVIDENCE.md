@@ -88,3 +88,17 @@ Validación real contra producción, buzón QA real (alias `…+shiftimport-c@gm
 - **Regresión de otras apps**: Identity (discovery y JWKS 200); advisor-ai, nexus, guesthub, data-lab, energyscan (NextAuth) e impulso inician login y Identity acepta la autorización (303 a /interaction,
   pantalla de login 200 en las que se siguió). No se completó ningún inicio de sesión autenticado en esas apps (sin cuentas QA admitidas allí).
 - **Limpieza**: organización "QA Onboarding C (temporal)" y usuario QA D eliminados (`retire-qa-temp-org.mjs`); fixtures permanentes intactos (QA Mirror, QA Synthetic, cuentas QA A/B/C).
+
+## Activación general (2026-12-14)
+Autorizada por el propietario del producto. Pasos: saneamiento de logs (cfb1735, promovido con atestación; development/staging/production/main iguales y despliegue Ready) →
+Identity: `SHIFTIMPORT_PUBLIC_SIGNUP_ENABLED=true` (solo habilita el registro verificado con prueba de correo para el cliente ShiftImport; el resto de clientes sigue cerrado) y redespliegue →
+ShiftImport: `ANCLORA_IDENTITY_MODE=on` y redespliegue. `ANCLORA_IDENTITY_JIT_USERS` sin definir (false): Identity nunca crea usuarios ni organizaciones en ShiftImport.
+- **Saneamiento**: los errores 500 inesperados y los fallos de auth registran solo `{name, code, constraint, table}` (`describeErrorForLog`), nunca mensajes, valores, consultas ni trazas. Tests incluidos (3052 en total en verde).
+- **Validación en modo on con cuentas QA (38/38)**: login con contraseña e Identity sobre la misma cuenta local (mismo id, membresías y rol), logout central, repetición de callback rechazada,
+  cuenta Identity sin cuenta local → `not_linked` sin sesión ni membresías, B sin acceso a datos ni a la organización protegida, protección del último método (409), desvinculación con contraseña,
+  cambio de organización (QA Mirror / QA Synthetic) sin fugas de empleados, listas ni datos entre organizaciones y sin fallback silencioso.
+- **Usuario existente fuera de cualquier allowlist (7/7, cuenta C)**: crea cuenta Identity con prueba de correo real → vincula desde sesión local → Identity login desde `/login` público abre la misma cuenta local →
+  la contraseña sigue funcionando → desvincula. Identificadores, membresías y rol sin cambios. El botón de Identity aparece en `/login` sin `?identity=qa` y el formulario de contraseña sigue presente.
+- Tras las pruebas: 0 vínculos Identity, QA principal solo en QA Mirror/QA Synthetic, organización protegida sin miembros QA, 3 miembros reales intactos, producción 200. Sin regresiones críticas: no se revirtió.
+- **Reversión** (sin tocar los accesos originales): `ANCLORA_IDENTITY_MODE=off` + redespliegue de ShiftImport (los vínculos existentes se conservan inertes); opcionalmente `SHIFTIMPORT_PUBLIC_SIGNUP_ENABLED=false` en Identity.
+- **Pendientes independientes (no validados)**: vinculación real con Google y GitHub (sin cuentas de proveedor de prueba) y pruebas autenticadas de las demás aplicaciones integradas con Identity.
