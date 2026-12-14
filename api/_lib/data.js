@@ -7,6 +7,7 @@ import { assertTimedTypeHasTimes, findAssignmentConflict, getShiftSemantics, wit
 import { importReversibility } from './import-reversion.js';
 import { LEDGER_PREFIX_LENGTH, ledgerPrefix } from './import-ledger.js';
 import { getDayBefore, normalizeDate as normalizeOrgDate } from './temporal-org-model.js';
+import { syncAccessPeriod } from './access-periods.js';
 import { hasSemanticHistoryChange } from '../../src/lib/calendar-import.js';
 
 /**
@@ -1291,6 +1292,7 @@ export async function addMember(sql, ctx, input, hashPasswordFn) {
     INSERT INTO memberships (user_id, organization_id, role, scoped_area_id, planner_scope_type)
     VALUES (${userId}, ${ctx.organizationId}, ${role}, ${scopedAreaId}, ${plannerScopeType})
   `;
+  await syncAccessPeriod(sql, ctx.organizationId, userId);
 
   if (role === 'PLANNER') {
     try {
@@ -1508,6 +1510,7 @@ export async function bulkAddMembers(sql, ctx, items, hashPasswordFn) {
         INSERT INTO memberships (user_id, organization_id, role)
         VALUES (${userId}, ${ctx.organizationId}, ${row.role})
       `;
+      await syncAccessPeriod(sql, ctx.organizationId, userId);
       membershipByUserId.set(userId, { user_id: userId, role: row.role, email: row.email });
       userIdByEmail.set(row.email, userId);
       membershipCreated = true;
@@ -1720,6 +1723,7 @@ export async function updateMemberRole(sql, ctx, input) {
     SET role = ${role}, scoped_area_id = ${scopedAreaId}, planner_scope_type = ${plannerScopeType}
     WHERE organization_id = ${ctx.organizationId} AND user_id = ${userId}
   `;
+  await syncAccessPeriod(sql, ctx.organizationId, userId);
 
   if (current.role !== role || (current.scoped_area_id ?? null) !== scopedAreaId || (current.planner_scope_type ?? null) !== plannerScopeType) {
     await recordAuditEvent(sql, ctx, {
@@ -3489,6 +3493,10 @@ export async function transferOwnership(sql, ctx, input) {
       WHERE organization_id = ${ctx.organizationId} AND user_id = ${targetUserId}
     `;
   }
+
+  // Previous owner first: their OWNER period must end before the new OWNER period opens.
+  await syncAccessPeriod(sql, ctx.organizationId, ctx.user.id);
+  await syncAccessPeriod(sql, ctx.organizationId, targetUserId);
 
   await recordAuditEvent(sql, ctx, {
     eventType: 'OWNERSHIP_TRANSFERRED',

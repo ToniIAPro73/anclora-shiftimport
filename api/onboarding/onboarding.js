@@ -4,6 +4,7 @@ import { handleError, sendJson } from '../_lib/http.js';
 import { hashPassword } from '../_lib/passwords.js';
 import { getOperationalDate } from '../_lib/operational-date.js';
 import { PLAN_IDS } from '../_lib/plans.js';
+import { accessSyncQueries } from '../_lib/access-periods.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -451,6 +452,13 @@ export default async function handler(req, res) {
           WHERE organization_id = ${organizationId} AND user_id = ${pUserId}
         `);
       }
+    }
+
+    // Record every member created above (owner, admins, planners) in the temporal access model, in the same
+    // transaction, so they can use features that depend on it (e.g. inviting) from day one.
+    const memberUserIds = new Set([ctx.user.id, ...adminUserIds.values(), ...plannerRefToId.values()]);
+    for (const memberUserId of memberUserIds) {
+      queries.push(...accessSyncQueries(sql, { organizationId, userId: memberUserId }));
     }
 
     await sql.transaction(queries);

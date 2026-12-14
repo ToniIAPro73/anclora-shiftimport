@@ -193,7 +193,18 @@ export async function createAccessInvitation(sql, ctx, input, {
       newEmployee: true,
     };
   }
-  const personId = person?.personId ?? randomUUID();
+  // Someone who already had access here (a revoked member keeps their person row and user link) is re-invited
+  // through that same person; a second person for the same user would violate the one-person-per-user rule.
+  let reusedPersonId = null;
+  if (!person) {
+    const prior = await sql`
+      SELECT op.id FROM organization_people op JOIN users u ON u.id = op.user_id
+      WHERE op.organization_id = ${ctx.organizationId} AND lower(u.email) = ${email}
+      LIMIT 1
+    `;
+    reusedPersonId = prior[0]?.id ?? null;
+  }
+  const personId = person?.personId ?? reusedPersonId ?? randomUUID();
   if (personId) {
     await assertNoExistingAccess(sql, ctx.organizationId, personId, email);
   }
@@ -216,7 +227,7 @@ export async function createAccessInvitation(sql, ctx, input, {
       ? txn`INSERT INTO employees (id, organization_id, external_employee_id, name, status, area_id) VALUES (${person.employeeId}, ${ctx.organizationId}, ${person.externalEmployeeId}, ${person.name}, 'pending_access', ${employeeAreaId})`
       : txn`INSERT INTO employees (id, organization_id, external_employee_id, name, status) VALUES (${person.employeeId}, ${ctx.organizationId}, ${person.externalEmployeeId}, ${person.name}, 'pending_access')`);
   }
-  if (!person?.personExists) {
+  if (!person?.personExists && !reusedPersonId) {
     queries.push((txn) => txn`
       INSERT INTO organization_people (id, organization_id, user_id, status, created_at, updated_at)
       VALUES (${personId}, ${ctx.organizationId}, NULL, 'PENDING_INVITATION', ${now.toISOString()}, ${now.toISOString()})
