@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { StatusFlag } from './StatusFlag';
 import { getIdentityStatus, login, register, SessionInfo } from '../lib/session';
 import { useI18n } from '../lib/use-i18n';
 import { navigate } from '../lib/route';
@@ -32,6 +33,8 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [identityEnabled, setIdentityEnabled] = useState(false);
+  // Incidents of the Identity path are shown as a contextual flag next to its button (never as a block in the form).
+  const [identityNotice, setIdentityNotice] = useState('');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -54,7 +57,7 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
         email_unverified: 'auth.identityEmailUnverified', cancelled: 'auth.identityCancelled', invalid_state: 'auth.identityInvalidState',
         account_unavailable: 'auth.identityAccountUnavailable',
       } as Record<string, string>)[identityParam];
-      setError(known.includes(identityParam) && key ? t(key) : t('auth.identityGeneric'));
+      setIdentityNotice(known.includes(identityParam) && key ? t(key) : t('auth.identityGeneric'));
       window.history.replaceState({}, '', window.location.pathname);
     }
     void getIdentityStatus(identityParam === 'qa' ? 'qa' : null).then(setIdentityEnabled);
@@ -207,8 +210,11 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
         <div className="auth-social-separator">
           <span>{t('auth.socialAccess')}</span>
         </div>
-        {identityEnabled && (
-          <a className="auth-social auth-identity" href="/api/auth/identity/start">{t('auth.identityContinue')}</a>
+        {(identityEnabled || identityNotice) && (
+          <div className="ac-status-flag-anchor auth-identity-anchor">
+            <a className="auth-social auth-identity" href="/api/auth/identity/start">{t('auth.identityContinue')}</a>
+            {identityNotice && <StatusFlag testId="identity-flag" title={t('auth.identityNoticeTitle')} message={identityNotice} />}
+          </div>
         )}
         <div className="auth-social-row">
           <a className="auth-social" href="/api/auth/oauth/google/start">Google</a>
