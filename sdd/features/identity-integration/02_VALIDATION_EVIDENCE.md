@@ -53,3 +53,20 @@ Suite: `qa/identity-e2e/identity-validation.mjs` (fases `enroll,deny,link,login,
 - ShiftImport: `ANCLORA_IDENTITY_MODE=qa` (público `enabled:false`, canal QA `enabled:true`).
 - Identity: `SHIFTIMPORT_PUBLIC_SIGNUP_ENABLED=false` (revertido).
 - Reversión: `ANCLORA_IDENTITY_MODE=off` + redeploy; no afecta a los accesos originales (verificado).
+
+## Promoción f549b66 y validación con correo real (2026-12-14)
+Promovido con atestación de migraciones + `release-promotion`; development/staging/production/main en f549b66 y despliegue de producción Ready. Migración 0054 aplicada previamente.
+
+Validación real contra producción, buzón QA real (alias `…+shiftimport-c@gmail.com`, desechable):
+- **Registro y verificación (11/11)**: registro 201 → sesión con `emailVerified=false`; onboarding bloqueado 403 `EMAIL_NOT_VERIFIED`; correo entregado con token en
+  fragmento (no en query); token alterado rechazado; verificación 200; reutilización rechazada; tras verificar el onboarding ya no se bloquea por correo; reenvío informa `alreadyVerified`.
+- **Recuperación local (8/8)**: respuesta genérica idéntica para cuenta existente e inexistente; correo con token en fragmento; canje 200; reutilización rechazada;
+  contraseña anterior rechazada (401); nueva aceptada; sesiones previas revocadas (401/401).
+- **Social (5/5)**: endpoint de estado solo con sesión (401 sin ella); intención de vinculación sin sesión redirige a `/login` sin llegar al proveedor (Google y GitHub).
+  La vinculación real con Google/GitHub **no** se probó (sin cuentas de proveedor de prueba).
+- **Onboarding coherente**: organización creada por la cuenta C → membresía OWNER + persona ACTIVE + periodo OWNER vigente (`source=ACCESS_SYNC`); el nuevo propietario crea una invitación (201) y se revocó (200).
+  Organización "QA Onboarding C (temporal)" (solo la cuenta C, correo QA) conservada, aislada de datos reales.
+- **Regresión Identity tras el despliegue**: enroll/link/login/logout/isolation/lastmethod/unlink OK. En una ejecución encadenada `link,login,logout,isolation,lastmethod,unlink`
+  fallaron 5 comprobaciones de `lastmethod`; ejecutada sola pasa 9/9 y el estado quedó restaurado. Interpretación: interferencia de orden en la suite (sesión Identity compartida entre fases), no regresión del producto; sin confirmar la causa exacta.
+- No verificado: ausencia de tokens/enlaces en los logs de producción (revisión de logs no realizada en esta pasada; el código no los registra y hay tests), Impulso y flujos autenticados de Nexus/EnergyScan/Impulso.
+- Los administradores reales NO se han tocado; la regularización sigue solo como propuesta (03_ADMIN_REGULARIZATION_PROPOSAL.md).
