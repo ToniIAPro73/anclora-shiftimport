@@ -70,3 +70,21 @@ Validación real contra producción, buzón QA real (alias `…+shiftimport-c@gm
   fallaron 5 comprobaciones de `lastmethod`; ejecutada sola pasa 9/9 y el estado quedó restaurado. Interpretación: interferencia de orden en la suite (sesión Identity compartida entre fases), no regresión del producto; sin confirmar la causa exacta.
 - No verificado: ausencia de tokens/enlaces en los logs de producción (revisión de logs no realizada en esta pasada; el código no los registra y hay tests), Impulso y flujos autenticados de Nexus/EnergyScan/Impulso.
 - Los administradores reales NO se han tocado; la regularización sigue solo como propuesta (03_ADMIN_REGULARIZATION_PROPOSAL.md).
+
+## Segunda pasada (2026-12-14): regularización, R4, lastmethod, logs, social y regresión
+- **Regularización de administradores reales (autorizada)**: ejecutada con `qa/identity-e2e/regularize-admins.mjs` (plan en rollback primero, luego `--apply`):
+  1 persona creada (OWNER de ShiftImport), 3 periodos `source='REGULARIZATION'` y 1 periodo EMPLOYEE cerrado (2026-10-14). Resúmenes (hash) de `memberships`, `users`
+  y `employees` idénticos antes/después; los 3 miembros tienen ahora un periodo vigente que coincide con su rol. Reversible con `--revert` (probado en seco, rollback).
+- **4 frente a 3**: la cifra "4 OWNER/ADMIN no QA" del diagnóstico inicial incluía la membresía ADMIN de `qa.shiftimport@anclora.test` en la organización protegida (ya retirada, R4); los miembros
+  reales son 3 (ShiftImport OWNER, ShiftImport ADMIN, Mindata-RIU OWNER). Reconstrucción por los datos actuales; no se conserva el listado original.
+- **R4**: el principal QA solo es ADMIN de QA Mirror y QA Synthetic; la organización protegida tiene 2 miembros, ninguno QA; 0 vínculos Identity. La guarda `assertQaPrincipalsConfined`
+  impide ejecutar suites si reaparece, pero no hay una restricción en base de datos (la garantía es de proceso).
+- **Interferencia en lastmethod**: causa confirmada — la fase `link` deja la identidad Identity A vinculada al usuario QA principal y `lastmethod` intenta vincular la misma identidad a otra cuenta;
+  el producto responde `already_linked` (comportamiento correcto). Corregido en la suite: precondición explícita y orden `…,unlink,lastmethod`. Cadena completa: 26/26.
+- **Logs de producción**: Vercel no devuelve ningún registro de ejecución en las 3 h de pruebas (0 registros, ni siquiera de errores), y la auditoría estática solo encuentra
+  mensajes con código (`delivery failed (CODE)`), sin tokens ni enlaces. Salvedad: `[api] error` registra el objeto de error completo en errores 500 inesperados (no se observó ninguno).
+- **Social**: con sesión verificada, el inicio de vinculación Google y GitHub llega al proveedor con PKCE S256 + state; callback con state falsificado rechazado (`*_invalid_state`) y sin vínculos creados;
+  con cuenta sin verificar redirige a `/app?social=email_not_verified`. La autorización real en Google/GitHub no se completó (sin cuentas de proveedor de prueba).
+- **Regresión de otras apps**: Identity (discovery y JWKS 200); advisor-ai, nexus, guesthub, data-lab, energyscan (NextAuth) e impulso inician login y Identity acepta la autorización (303 a /interaction,
+  pantalla de login 200 en las que se siguió). No se completó ningún inicio de sesión autenticado en esas apps (sin cuentas QA admitidas allí).
+- **Limpieza**: organización "QA Onboarding C (temporal)" y usuario QA D eliminados (`retire-qa-temp-org.mjs`); fixtures permanentes intactos (QA Mirror, QA Synthetic, cuentas QA A/B/C).

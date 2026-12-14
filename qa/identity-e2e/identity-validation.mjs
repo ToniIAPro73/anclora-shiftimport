@@ -482,6 +482,10 @@ const phases = {
       const memberCount = (await db.query('SELECT count(*)::int n FROM memberships WHERE user_id = $1', [row.id])).rows[0].n;
       if (memberCount !== 0) throw new Error('refusing: the test account must have no memberships');
       userId = row.id; savedHash = row.password_hash;
+      // Precondition: Identity A may only be linked to ONE local account (already_linked otherwise). The `link`
+      // phase links it to the QA principal, so run `unlink` before this phase (or this phase on its own).
+      const foreignLinks = (await db.query('SELECT count(*)::int n FROM identity_links WHERE user_id <> $1', [userId])).rows[0].n;
+      if (foreignLinks !== 0) throw new Error('precondition: an Identity link from another phase is still active (run the unlink phase first); lastmethod must not run chained after link');
 
       check('QA A signs in locally with the password', await localLogin(local, target.email, target.password));
       const page = await local.newPage();
@@ -490,7 +494,7 @@ const phases = {
       await identityLogin(page, accounts.a);
       await page.waitForURL(/shiftimport\.anclora\.com\/app/, { timeout: 30000 });
       const withPassword = await (await local.request.get('/api/auth/identity/link-state')).json();
-      check('while a password exists the Identity link can be removed (canUnlink)', withPassword.linked === true && withPassword.canUnlink === true);
+      check('while a password exists the Identity link can be removed (canUnlink)', withPassword.linked === true && withPassword.canUnlink === true, `linked=${withPassword.linked} canUnlink=${withPassword.canUnlink} url=${new URL(page.url()).pathname}${new URL(page.url()).search.replace(/[?&](code|state)=[^&]+/g,'')}`);
 
       await db.query('UPDATE users SET password_hash = NULL WHERE id = $1 AND lower(email) = $2', [userId, target.email.toLowerCase()]);
       const noPassword = await newContext(browser);
