@@ -367,6 +367,7 @@ export interface IdentityLinkState {
   available: boolean;
   linked: boolean;
   identityEmail: string | null;
+  registerUrl?: string;
   canUnlink: boolean;
 }
 

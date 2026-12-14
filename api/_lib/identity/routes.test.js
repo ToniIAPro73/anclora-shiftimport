@@ -246,6 +246,6 @@ describe('unlink and link-state', () => {
     const state = build({ ctx, store: { findLinkForUser: async () => ({ email: 'user@example.test' }) } });
     const res2 = fakeRes();
     await state.handler({ method: 'GET', url: '/x', query: { action: 'link-state' }, headers: secureHeaders }, res2);
-    expect(json(res2)).toEqual({ available: true, linked: true, identityEmail: 'user@example.test', canUnlink: true });
+    expect(json(res2)).toEqual({ available: true, linked: true, identityEmail: 'user@example.test', registerUrl: expect.stringMatching(/\/register\/anclora-shiftimport$/), canUnlink: true });
   });
 });

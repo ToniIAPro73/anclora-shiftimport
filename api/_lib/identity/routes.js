@@ -92,6 +92,8 @@ export function createIdentityRoutes(overrides = {}) {
         available,
         linked: Boolean(link),
         identityEmail: link?.email ?? null,
+        // Where a user without an Identity account can create one (verified e-mail registration; grants no ShiftImport access).
+        registerUrl: `${config.issuer}/register/${config.clientId}`,
         canUnlink: Boolean(link) && await deps.store.hasAlternativeSignIn(sql, ctx.user.id),
       });
     },
