@@ -1,6 +1,6 @@
 import { createSession, getSql, parseSessionToken, resolveContext, sessionCookieHeader } from '../auth.js';
 import { getClientIp, recordKeyAttempt } from '../rate-limit.js';
-import { sendJson, setNoStoreSecurityHeaders } from '../http.js';
+import { describeErrorForLog, sendJson, setNoStoreSecurityHeaders } from '../http.js';
 import { isEmailEnabled, isIdentityOffered, readIdentityConfig } from './config.js';
 import { decideIdentitySignIn } from './policy.js';
 import * as store from './store.js';
@@ -129,7 +129,7 @@ export function createIdentityRoutes(overrides = {}) {
         query.forEach((value, key) => callbackUrl.searchParams.set(key, value));
         claims = await deps.oidc.exchangeCallback(config, callbackUrl, transaction);
       } catch (error) {
-        console.error('[identity] code exchange failed', error instanceof Error ? error.message : 'unknown error');
+        console.error('[identity] code exchange failed', JSON.stringify(describeErrorForLog(error)));
         return fail('invalid_state');
       }
 
@@ -161,7 +161,7 @@ export function createIdentityRoutes(overrides = {}) {
         const { token, expiresAt } = await deps.createSession(sql, user.id);
         return redirect(res, '/app', [sessionCookieHeader(req, token, expiresAt), identitySessionMarkerCookie(req), clearTx]);
       } catch (error) {
-        console.error('[identity] callback failed', error?.code ?? (error instanceof Error ? error.message : 'unknown error'));
+        console.error('[identity] callback failed', JSON.stringify(describeErrorForLog(error)));
         return fail(transaction.intent === 'link' ? 'link_failed' : 'error');
       }
     },
@@ -183,7 +183,7 @@ export function createIdentityRoutes(overrides = {}) {
     try {
       return await route(req, res, config);
     } catch (error) {
-      console.error('[identity] route failed', error?.code ?? (error instanceof Error ? error.message : 'unknown error'));
+      console.error('[identity] route failed', JSON.stringify(describeErrorForLog(error)));
       return sendJson(res, 500, { error: 'Unexpected API error' });
     }
   };

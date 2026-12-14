@@ -1,5 +1,6 @@
 import { createSession, getSql, resolveContext, sessionCookieHeader } from '../auth.js';
 import { getClientIp, recordKeyAttempt } from '../rate-limit.js';
+import { describeErrorForLog } from '../http.js';
 import { linkExternalIdentityToUser, loginWithExternalIdentity } from './identity.js';
 import { createOAuthTransaction, oauthStatesMatch, oauthTransactionCookieHeader, clearOAuthTransactionCookieHeader, parseOAuthTransactionCookie } from './pkce.js';
 import { readProviderOAuthConfig } from './config.js';
@@ -161,7 +162,7 @@ export function createOAuthCallbackHandler(provider) {
         fail('not_linked');
         return;
       }
-      console.error(`[auth-oauth] ${provider} callback failed`, error instanceof Error ? error.message : 'unknown error');
+      console.error(`[auth-oauth] ${provider} callback failed`, JSON.stringify(describeErrorForLog(error)));
       fail('error');
     }
   };

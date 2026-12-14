@@ -1,5 +1,5 @@
 import { clearSessionCookieHeader, destroySession, getSql, parseSessionToken } from '../_lib/auth.js';
-import { handleError, sendJson } from '../_lib/http.js';
+import { describeErrorForLog, handleError, sendJson } from '../_lib/http.js';
 import { readIdentityConfig } from '../_lib/identity/config.js';
 import { buildEndSessionUrl } from '../_lib/identity/oidc.js';
 import { clearIdentitySessionMarkerCookie, hasIdentitySessionMarker } from '../_lib/identity/transaction.js';
@@ -23,7 +23,7 @@ export default async function handler(req, res) {
         if (config) idpLogoutUrl = await buildEndSessionUrl(config);
       } catch (error) {
         // Identity being unavailable must never block the local sign-out.
-        console.error('[identity] central logout unavailable', error instanceof Error ? error.message : 'unknown error');
+        console.error('[identity] central logout unavailable', JSON.stringify(describeErrorForLog(error)));
       }
     }
     res.setHeader('Set-Cookie', cookies);

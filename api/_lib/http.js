@@ -9,6 +9,21 @@ export function setNoStoreSecurityHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
+/**
+ * Unexpected errors are logged WITHOUT the error object: driver and provider errors can embed row values
+ * (e.g. "Key (email)=(…) already exists"), request bodies, URLs or tokens. Only structural, non-personal
+ * fields are kept so an incident can still be traced to an error class and constraint.
+ */
+export function describeErrorForLog(error) {
+  const pick = (value) => (typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(value) ? value : undefined);
+  return {
+    name: pick(error?.name) ?? 'Error',
+    code: pick(error?.code) ?? pick(String(error?.code ?? '')),
+    constraint: pick(error?.constraint),
+    table: pick(error?.table),
+  };
+}
+
 export function handleError(res, error) {
   const pgCode = error?.code;
   const assignmentConstraint = /^(employee_area_periods_|op_assign_emp_active_area_idx)/.test(error?.constraint ?? '');
@@ -27,7 +42,7 @@ export function handleError(res, error) {
   const code = error?.status ? error?.code : knownDatabaseError?.code;
   const message = error?.status ? error.message : knownDatabaseError?.message;
   if (status >= 500) {
-    console.error('[api] error', error);
+    console.error('[api] unexpected error', JSON.stringify(describeErrorForLog(error)));
   }
   sendJson(res, status, {
     error: status >= 500 ? 'Unexpected API error' : message,
