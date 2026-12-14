@@ -126,7 +126,7 @@ const phases = {
       await startIdentity(page);
       await identityLogin(page, accounts.a);
       await page.waitForURL(/shiftimport\.anclora\.com\/login/, { timeout: 30000 });
-      const notice = await page.getByText(/Todavía no tienes una cuenta de ShiftImport|You do not have a ShiftImport account yet/).waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
+      const notice = await page.getByText(/aún no está vinculada a ninguna cuenta de ShiftImport|is not linked to any ShiftImport account yet/).waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
       check('Identity account A with no local account is refused with a clear notice and no session is created',
         notice && (await me(context)) === null);
     } finally { await context.close(); }
