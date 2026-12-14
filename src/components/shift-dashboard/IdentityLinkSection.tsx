@@ -76,7 +76,7 @@ export const IdentityLinkSection = () => {
       {!state.linked && state.registerUrl && (
         <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-subtle)' }}>
           {t('settings.identityNoAccountYet')}{' '}
-          <a href={state.registerUrl} target="_blank" rel="noopener noreferrer">{t('settings.identityCreateAccount')}</a>
+          <a className="settings-link" href={state.registerUrl} target="_blank" rel="noopener noreferrer">{t('settings.identityCreateAccount')}</a>
         </p>
       )}
       {state.linked && !state.canUnlink && <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--text-subtle)' }}>{t('settings.identityUnlinkBlocked')}</p>}
