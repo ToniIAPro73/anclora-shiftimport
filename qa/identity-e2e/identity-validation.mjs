@@ -62,6 +62,8 @@ async function newContext(browser) {
   const context = await browser.newContext({ baseURL: BASE });
   // Real-human behaviour: the autofill guard only relaxes for automation, keep it identical to the other suites.
   await context.addInitScript('Object.defineProperty(navigator,"webdriver",{get:()=>false})');
+  // QA_TRACE_HTTP=1 prints every HTTP error response (host + path + status, never the query) to diagnose flaky runs.
+  if (process.env.QA_TRACE_HTTP) context.on('response', (r) => { if (r.status() >= 400) { const u = new URL(r.url()); console.log(`HTTP ${r.status()} ${r.request().method()} ${u.host}${u.pathname}`); } });
   return context;
 }
 
@@ -484,8 +486,8 @@ const phases = {
       userId = row.id; savedHash = row.password_hash;
       // Precondition: Identity A may only be linked to ONE local account (already_linked otherwise). The `link`
       // phase links it to the QA principal, so run `unlink` before this phase (or this phase on its own).
-      const foreignLinks = (await db.query('SELECT count(*)::int n FROM identity_links WHERE user_id <> $1', [userId])).rows[0].n;
-      if (foreignLinks !== 0) throw new Error('precondition: an Identity link from another phase is still active (run the unlink phase first); lastmethod must not run chained after link');
+      const foreignLinks = (await db.query('SELECT count(*)::int n FROM identity_links WHERE user_id <> $1 AND lower(email) = $2', [userId, target.email.toLowerCase()])).rows[0].n;
+      if (foreignLinks !== 0) throw new Error('precondition: this Identity account is still linked to another local account (run the unlink phase first); lastmethod must not run chained after link');
 
       check('QA A signs in locally with the password', await localLogin(local, target.email, target.password));
       const page = await local.newPage();
