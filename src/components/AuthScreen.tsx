@@ -36,7 +36,10 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const oauthResult = params.get('oauth');
-    if (oauthResult && /_(cancelled|invalid_state|error)$/.test(oauthResult)) {
+    if (oauthResult && /_not_linked$/.test(oauthResult)) {
+      setError(t('auth.socialNotLinked'));
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (oauthResult && /_(cancelled|invalid_state|error)$/.test(oauthResult)) {
       setError(t('auth.failed'));
       window.history.replaceState({}, '', window.location.pathname);
     }

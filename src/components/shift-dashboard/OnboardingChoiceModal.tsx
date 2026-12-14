@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { getPlanDefinition, getPlanIntentFromUrl, PlanId, PLAN_IDS } from '../../lib/plans';
-import { OrganizationOnboardingInput } from '../../lib/session';
+import { ApiError, OrganizationOnboardingInput } from '../../lib/session';
 import { useI18n } from '../../lib/use-i18n';
 import { ModalShell } from '../ui/ModalShell';
 
@@ -277,8 +277,8 @@ export const OnboardingChoiceModal = ({
           })),
         } : {}),
       });
-    } catch {
-      setError(t('onboardingChoice.failed'));
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED' ? t('onboardingChoice.emailNotVerified') : t('onboardingChoice.failed'));
     } finally {
       setBusy(false);
     }

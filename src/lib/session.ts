@@ -18,7 +18,7 @@ export interface SessionMembership {
 }
 
 export interface SessionInfo {
-  user: { id: string; email: string; displayName: string };
+  user: { id: string; email: string; displayName: string; /** False while a password sign-up has not confirmed its e-mail. */ emailVerified?: boolean };
   /** Null when the user has several orgs and none selected yet. */
   organizationId: string | null;
   role: Role | null;
@@ -323,6 +323,30 @@ export async function resetPassword(token: string, newPassword: string): Promise
     method: 'POST',
     body: JSON.stringify({ token, newPassword }),
   });
+}
+
+export interface SocialProviderState { provider: 'google' | 'github'; available: boolean; linked: boolean }
+export interface SocialState { emailVerified: boolean; providers: SocialProviderState[] }
+
+export async function getSocialState(): Promise<SocialState | null> {
+  try {
+    return await apiFetch<SocialState>('/api/auth/social/state');
+  } catch {
+    return null;
+  }
+}
+
+export async function unlinkSocial(provider: SocialProviderState['provider']): Promise<void> {
+  await apiFetch('/api/auth/social/unlink', { method: 'POST', body: JSON.stringify({ provider }) });
+}
+
+/** Re-sends the verification link of the signed-in account (answers the same whether or not it was sent). */
+export async function resendEmailVerification(): Promise<void> {
+  await apiFetch('/api/auth/email/resend', { method: 'POST' });
+}
+
+export async function verifyEmail(token: string): Promise<void> {
+  await apiFetch('/api/auth/email/verify', { method: 'POST', body: JSON.stringify({ token }) });
 }
 
 /** Returns the Anclora Identity end-session URL when this session was opened through Identity. */

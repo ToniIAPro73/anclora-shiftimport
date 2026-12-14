@@ -4,15 +4,14 @@ import { resetPassword } from '../lib/session';
 import { useI18n } from '../lib/use-i18n';
 import { navigate } from '../lib/route';
 
-const getTokenFromUrl = (): string => {
-  if (typeof window === 'undefined') {
-    return '';
-  }
-  return new URLSearchParams(window.location.search).get('token') ?? '';
-};
+import { consumeInvitationToken } from '../lib/invitation-link';
+
+// The e-mailed link carries the token in the URL fragment (never sent to servers or referrers); links issued
+// before that change used the query string and keep working. The token is removed from the address bar at once.
+const getTokenFromUrl = (): string => (typeof window === 'undefined' ? '' : consumeInvitationToken());
 
 /**
- * Fase 1.2D.3 frontend: redeems the token from the reset-link query string.
+ * Fase 1.2D.3 frontend: redeems the token from the reset link (fragment, or legacy query string).
  * No token in the URL is a distinct, non-ambiguous state — never a form
  * that silently fails.
  */

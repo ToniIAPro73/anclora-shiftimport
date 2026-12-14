@@ -86,7 +86,7 @@ export async function resolveContext(req, sql) {
   // their organization and the user's active employee in each organization.
   // Previously three sequential queries (session → memberships → employee).
   const rows = await sql`
-    SELECT u.id, u.email, u.display_name, u.account_status, s.expires_at,
+    SELECT u.id, u.email, u.display_name, u.account_status, u.email_unverified, s.expires_at,
       COALESCE((
         SELECT json_agg(json_build_object(
           'organization_id', m.organization_id,
@@ -117,7 +117,9 @@ export async function resolveContext(req, sql) {
   if (rows.length === 0) {
     return null;
   }
-  const user = { id: rows[0].id, email: rows[0].email, displayName: rows[0].display_name };
+  // `email_unverified` is only TRUE for password sign-ups that have not opened their verification link yet;
+  // rows without the column (older test doubles) count as verified.
+  const user = { id: rows[0].id, email: rows[0].email, displayName: rows[0].display_name, emailVerified: rows[0].email_unverified !== true };
 
   // Rows without the aggregated column (older test doubles of the session
   // query) fall back to the previous per-step queries; same result.

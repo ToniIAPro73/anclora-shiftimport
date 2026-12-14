@@ -1,6 +1,8 @@
 import { createSession, getSql, sessionCookieHeader } from '../_lib/auth.js';
 import { hashPassword } from '../_lib/passwords.js';
 import { handleError, sendJson } from '../_lib/http.js';
+import { resolveAcceptLanguageLocale } from '../_lib/invitations.js';
+import { issueEmailVerification } from '../_lib/email-verification.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -37,14 +39,19 @@ export default async function handler(req, res) {
     }
 
     const userRows = await sql`
-      INSERT INTO users (email, password_hash, display_name)
-      VALUES (${normalizedEmail}, ${hashPassword(String(password))}, ${name})
+      INSERT INTO users (email, password_hash, display_name, email_unverified)
+      VALUES (${normalizedEmail}, ${hashPassword(String(password))}, ${name}, TRUE)
       RETURNING id, email, display_name
     `;
     const user = userRows[0];
 
     const { token, expiresAt } = await createSession(sql, user.id);
     res.setHeader('Set-Cookie', sessionCookieHeader(req, token, expiresAt));
+
+    // The mailbox is not proven yet: until the owner opens the e-mailed link the account cannot create an
+    // organization or link social / Identity sign-in. A delivery problem never blocks sign-up (resend exists).
+    const verification = await issueEmailVerification(sql, user, { locale: resolveAcceptLanguageLocale(req.headers?.['accept-language']) });
+    if (verification.status === 'DELIVERY_FAILED') console.error(`[email-verification] delivery failed (${verification.code})`);
 
     return sendJson(res, 201, {
       user: { id: user.id, email: user.email, displayName: user.display_name },

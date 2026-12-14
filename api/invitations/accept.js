@@ -19,6 +19,10 @@ export default async function handler(req, res) {
       acceptLanguageHeader: req.headers?.['accept-language'],
       currentUserEmail: ctx?.user?.email ?? null,
     });
+    // Opening the e-mailed invitation proves control of that mailbox: settle any pending verification.
+    if (result.user_id) {
+      await sql`UPDATE users SET email_unverified = FALSE, updated_at = NOW() WHERE id = ${result.user_id} AND email_unverified`;
+    }
     if (result.session) {
       res.setHeader('Set-Cookie', sessionCookieHeader(req, result.session.token, result.session.expiresAt));
     }

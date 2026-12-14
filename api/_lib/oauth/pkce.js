@@ -6,11 +6,11 @@ function randomBase64Url() {
 
 /** PKCE transaction for one OAuth login attempt: anti-CSRF `state` plus a
  * `code_verifier`/`code_challenge` (S256) pair. */
-export function createOAuthTransaction() {
+export function createOAuthTransaction({ intent = 'login' } = {}) {
   const state = randomBase64Url();
   const codeVerifier = randomBase64Url();
   const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
-  return { state, codeVerifier, codeChallenge };
+  return { state, codeVerifier, codeChallenge, intent: intent === 'link' ? 'link' : 'login' };
 }
 
 /** Constant-time comparison of the `state` echoed by the provider against
@@ -34,6 +34,7 @@ export function encodeOAuthTransaction(transaction, now = Date.now()) {
   const payload = {
     state: transaction.state,
     codeVerifier: transaction.codeVerifier,
+    intent: transaction.intent === 'link' ? 'link' : 'login',
     expiresAt: now + OAUTH_TRANSACTION_TTL_MS,
   };
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');

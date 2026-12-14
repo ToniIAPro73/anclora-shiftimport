@@ -436,6 +436,7 @@ describe('db/migrate.mjs Hardened Safety & Reconciliation Tooling', () => {
           'notifications',
           'oauth_identities',
           'identity_links',
+          'email_verification_tokens',
           'approval_requests',
           'time_off_requests',
           'operational_assignments',
@@ -501,6 +502,7 @@ describe('db/migrate.mjs Hardened Safety & Reconciliation Tooling', () => {
         indexes: [
           'identity_links_issuer_subject_idx',
           'identity_links_user_issuer_idx',
+          'email_verification_tokens_user_idx',
           'import_effects_resource_idx',
           'employee_worktime_targets_active_idx',
           'format_profiles_org_structurehash_active_idx',

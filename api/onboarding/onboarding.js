@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { getSql, requireAuthenticatedContext, resolveContext } from '../_lib/auth.js';
+import { getSql, HttpError, requireAuthenticatedContext, resolveContext } from '../_lib/auth.js';
 import { handleError, sendJson } from '../_lib/http.js';
 import { hashPassword } from '../_lib/passwords.js';
 import { getOperationalDate } from '../_lib/operational-date.js';
@@ -121,6 +121,12 @@ export default async function handler(req, res) {
     const ctx = requireAuthenticatedContext(await resolveContext(req, sql));
     if (ctx.memberships.length > 0) {
       return sendJson(res, 409, { error: 'Onboarding already completed' });
+    }
+    if (ctx.user.emailVerified === false) {
+      // Creating an organization makes the caller its owner: the mailbox must be proven first.
+      const error = new HttpError(403, 'Confirm your email address before creating an organization');
+      error.code = 'EMAIL_NOT_VERIFIED';
+      throw error;
     }
 
     const input = normalizeInput(req.body ?? {}, ctx.user);

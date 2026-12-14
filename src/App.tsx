@@ -88,6 +88,7 @@ import { WeeklyPlanner } from './components/scheduling/WeeklyPlanner';
 import { AuthScreen } from './components/AuthScreen';
 import { ForgotPasswordScreen } from './components/ForgotPasswordScreen';
 import { ResetPasswordScreen } from './components/ResetPasswordScreen';
+import { VerifyEmailScreen } from './components/VerifyEmailScreen';
 import { CookieConsent } from './components/CookieConsent';
 import { LegalFooter } from './components/LegalFooter';
 import { LegalPage } from './components/LegalPage';
@@ -2258,6 +2259,15 @@ function App() {
     return (
       <>
         <ResetPasswordScreen />
+        <CookieConsent />
+      </>
+    );
+  }
+
+  if (route === '/verify-email') {
+    return (
+      <>
+        <VerifyEmailScreen />
         <CookieConsent />
       </>
     );

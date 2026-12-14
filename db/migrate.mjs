@@ -629,6 +629,8 @@ export const MIGRATION_SENTINELS = {
     Boolean(cat.constraintDefs?.get('calendar_changes_reason_check')?.includes('IS NULL')),
   '0053_identity_links.sql': (cat) =>
     cat.tables.has('identity_links') && cat.indexes.has('identity_links_issuer_subject_idx') && cat.indexes.has('identity_links_user_issuer_idx'),
+  '0054_email_verification.sql': (cat) =>
+    cat.tables.has('email_verification_tokens') && cat.indexes.has('email_verification_tokens_user_idx'),
 };
 
 /**
