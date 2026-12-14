@@ -15,7 +15,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { loadEnv, PROTECTED_SOURCE_ORG_ID, QA_IDENTITY } from '../../scripts/qa/qa-lib.mjs';
+import { connect, loadEnv, PROTECTED_SOURCE_ORG_ID, QA_IDENTITY } from '../../scripts/qa/qa-lib.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.resolve('qa/e2e-acceptance/node_modules/playwright-core'));
@@ -411,6 +411,119 @@ const phases = {
       const code = (await dead.json().catch(() => ({}))).code;
       check('revoked invitation cannot be accepted', dead.status() === 409 && code === 'INVITATION_REVOKED', `status ${dead.status()} ${code ?? ''}`);
     } finally { await admin.close(); await anon.close(); }
+  },
+
+  async orgswitch(browser) {
+    // Organization switching and data / permission isolation across the two permanent QA organizations.
+    // The protected organization header is never sent: the QA principal's pre-existing membership there (R4) is
+    // reported separately and is not exercised.
+    const admin = await newContext(browser);
+    const outsider = await newContext(browser);
+    const MARKER = 'Synthetic Employee Z';
+    const get = (ctx, url, org) => ctx.request.get(url, { headers: org ? { 'x-organization-id': org } : {} });
+    try {
+      await localLogin(admin, QA_IDENTITY, qaUserPassword);
+      const memberships = (await me(admin)).memberships;
+      const mirror = memberships.find((m) => / — QA Mirror$/.test(m.organizationName))?.organizationId;
+      const synthetic = memberships.find((m) => / — QA Synthetic$/.test(m.organizationName))?.organizationId;
+      check('both permanent QA organizations are reachable by the QA admin', Boolean(mirror && synthetic && mirror !== synthetic));
+      if (!mirror || !synthetic) throw new Error('QA organizations missing');
+      for (const id of [mirror, synthetic]) if (id === PROTECTED_SOURCE_ORG_ID) throw new Error('refusing: protected organization');
+
+      const none = await (await get(admin, '/api/session/me')).json();
+      check('with several organizations and no selection there is no active organization (no silent fallback)', none.organizationId === null);
+      const noData = await get(admin, '/api/employees');
+      check('data endpoints refuse to serve without an explicit organization', noData.status() === 400, `status ${noData.status()}`);
+
+      for (const [label, id] of [['QA Mirror', mirror], ['QA Synthetic', synthetic]]) {
+        const ctx = await (await get(admin, '/api/session/me', id)).json();
+        check(`switching to ${label} activates exactly that organization with its own role`, ctx.organizationId === id && ctx.role === 'ADMIN');
+      }
+
+      // Seed one marker employee in the synthetic organization only (idempotent).
+      const synthList = (await (await get(admin, '/api/employees', synthetic)).json()).employees ?? [];
+      if (!synthList.some((e) => e.name === MARKER)) {
+        const created = await admin.request.post('/api/employees', { data: { name: MARKER }, headers: { ...originHeaders, 'x-organization-id': synthetic } });
+        check('marker employee created in QA Synthetic through the real API', created.status() === 201, `status ${created.status()}`);
+      }
+      const synthAfter = (await (await get(admin, '/api/employees', synthetic)).json()).employees ?? [];
+      const mirrorList = (await (await get(admin, '/api/employees', mirror)).json()).employees ?? [];
+      check('QA Synthetic exposes its own employee', synthAfter.some((e) => e.name === MARKER));
+      check('QA Mirror does not expose the synthetic employee', !mirrorList.some((e) => e.name === MARKER));
+      const mirrorIds = new Set(mirrorList.map((e) => e.id));
+      check('no employee id is shared between the two organizations', synthAfter.every((e) => !mirrorIds.has(e.id)));
+      const membersMirror = (await (await get(admin, '/api/memberships', mirror)).json()).members ?? [];
+      const membersSynth = (await (await get(admin, '/api/memberships', synthetic)).json()).members ?? [];
+      check('member lists are per organization and the synthetic one holds only synthetic accounts',
+        membersSynth.length > 0 && membersSynth.every((m) => String(m.email ?? '').endsWith('@anclora.test')) && membersMirror.length !== membersSynth.length);
+
+      // A user with no membership in either organization can reach neither.
+      await localLogin(outsider, accounts.b.email, accounts.b.password);
+      for (const [label, id] of [['QA Mirror', mirror], ['QA Synthetic', synthetic]]) {
+        const denied = await get(outsider, '/api/employees', id);
+        check(`a non-member cannot read ${label} by sending its id`, [400, 401, 403, 404].includes(denied.status()), `status ${denied.status()}`);
+      }
+      const forged = await get(admin, '/api/employees', '00000000-0000-4000-8000-000000000000');
+      check('an organization id the user does not belong to is refused', [400, 401, 403, 404].includes(forged.status()), `status ${forged.status()}`);
+    } finally { await admin.close(); await outsider.close(); }
+  },
+
+  async lastmethod(browser) {
+    // Last sign-in method protection with a REAL passwordless account: the dedicated QA A local account (no
+    // memberships) temporarily loses its password hash, which is restored byte-for-byte afterwards.
+    const target = accounts.a;
+    const db = await connect();
+    let savedHash = null;
+    let userId = null;
+    const local = await newContext(browser);
+    try {
+      const row = (await db.query('SELECT id, password_hash FROM users WHERE lower(email) = $1', [target.email.toLowerCase()])).rows[0];
+      if (!row?.password_hash) throw new Error('QA A local account with a password is required (run the invite phase first)');
+      const memberCount = (await db.query('SELECT count(*)::int n FROM memberships WHERE user_id = $1', [row.id])).rows[0].n;
+      if (memberCount !== 0) throw new Error('refusing: the test account must have no memberships');
+      userId = row.id; savedHash = row.password_hash;
+
+      check('QA A signs in locally with the password', await localLogin(local, target.email, target.password));
+      const page = await local.newPage();
+      const start = await local.request.post('/api/auth/identity/link-start', { headers: originHeaders });
+      await page.goto((await start.json()).url);
+      await identityLogin(page, accounts.a);
+      await page.waitForURL(/shiftimport\.anclora\.com\/app/, { timeout: 30000 });
+      const withPassword = await (await local.request.get('/api/auth/identity/link-state')).json();
+      check('while a password exists the Identity link can be removed (canUnlink)', withPassword.linked === true && withPassword.canUnlink === true);
+
+      await db.query('UPDATE users SET password_hash = NULL WHERE id = $1 AND lower(email) = $2', [userId, target.email.toLowerCase()]);
+      const noPassword = await newContext(browser);
+      check('the password no longer signs in (the account is passwordless now)', !(await localLogin(noPassword, target.email, target.password)));
+      await noPassword.close();
+
+      const viaIdentity = await newContext(browser);
+      const p2 = await viaIdentity.newPage();
+      await startIdentity(p2);
+      await identityLogin(p2, accounts.a);
+      await p2.waitForURL(/shiftimport\.anclora\.com\/app/, { timeout: 30000 });
+      check('the passwordless account still signs in through its Identity link', (await me(viaIdentity))?.user.id === userId);
+      const state = await (await viaIdentity.request.get('/api/auth/identity/link-state')).json();
+      check('the only sign-in method is reported as not removable', state.linked === true && state.canUnlink === false);
+      const blocked = await viaIdentity.request.post('/api/auth/identity/unlink', { headers: originHeaders });
+      const body = await blocked.json().catch(() => ({}));
+      check('unlinking the last method is refused', blocked.status() === 409 && body.code === 'LAST_SIGN_IN_METHOD', `status ${blocked.status()} ${body.code ?? ''}`);
+      const after = await (await viaIdentity.request.get('/api/auth/identity/link-state')).json();
+      check('the link is still in place after the refused attempt', after.linked === true);
+      await viaIdentity.close();
+    } finally {
+      if (savedHash && userId) {
+        await db.query('UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash IS NULL', [savedHash, userId]);
+        const restored = await newContext(browser);
+        check('original password restored and working', await localLogin(restored, target.email, target.password));
+        await restored.request.post('/api/auth/identity/unlink', { headers: originHeaders });
+        const final = await (await restored.request.get('/api/auth/identity/link-state')).json();
+        check('cleanup: QA A has no Identity link and keeps its password', final.linked === false);
+        await restored.close();
+      }
+      await local.close();
+      await db.end();
+    }
   },
 
   async unlink(browser) {

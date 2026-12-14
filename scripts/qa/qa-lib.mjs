@@ -22,6 +22,8 @@ export const PROTECTED_SOURCE_ORG_ID = 'a4cf0768-f08d-49e6-bb81-0d3635d58028';
 /** Product naming drifted ("Safe Import" in briefs, "ShiftImport" in the database): accept both, require exactly one match. */
 export const SOURCE_ORG_NAMES = Object.freeze(['Safe Import', 'ShiftImport']);
 export const QA_TARGET_NAME_SUFFIX = ' — QA Mirror';
+/** Permanent synthetic QA organizations (isolation / organization-switch tests). Never a copy of real data. */
+export const QA_SYNTHETIC_NAME_SUFFIX = ' — QA Synthetic';
 export const ENV_FILES = Object.freeze(['.env.local', '.env.development.local']);
 
 /** Parses KEY=VALUE files without printing or mutating process.env beyond missing keys. */
@@ -170,13 +172,19 @@ export async function assertQaOrganization(client, organizationId) {
 /**
  * R4: the guard above only checks the destination. Every synthetic QA principal (@anclora.test, which
  * includes the identity linked to Anclora Identity) must also belong to NO organization other than the
- * QA mirror, so no tool, session or Identity login of a QA principal can ever reach the real tenant.
+ * QA mirror and the permanent synthetic QA organizations, so no tool, session or Identity login of a QA
+ * principal can ever reach a real tenant. A synthetic organization only counts as such when its name carries
+ * the synthetic suffix AND every one of its members is a synthetic (@anclora.test) account.
  */
 export async function assertQaPrincipalsConfined(client, organizationId) {
   const outside = (await client.query(
     `SELECT u.email, m.organization_id FROM memberships m JOIN users u ON u.id = m.user_id
-      WHERE lower(u.email) LIKE $1 AND m.organization_id <> $2`,
-    [`%${QA_DOMAIN}`, organizationId],
+      JOIN organizations o ON o.id = m.organization_id
+      WHERE lower(u.email) LIKE $1 AND m.organization_id <> $2
+        AND NOT (o.name LIKE $3 AND NOT EXISTS (
+          SELECT 1 FROM memberships m2 JOIN users u2 ON u2.id = m2.user_id
+           WHERE m2.organization_id = o.id AND lower(u2.email) NOT LIKE $1))`,
+    [`%${QA_DOMAIN}`, organizationId, `%${QA_SYNTHETIC_NAME_SUFFIX}`],
   )).rows;
   if (outside.length) throw new Error(`QA GUARD: ${outside.length} synthetic QA membership(s) outside the QA mirror`);
 }
