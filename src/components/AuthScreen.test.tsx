@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../lib/i18n-react';
+import { ThemeProvider } from '../lib/theme-react';
 import * as session from '../lib/session';
 import { AuthScreen } from './AuthScreen';
 
@@ -17,9 +18,11 @@ const mockedLogin = vi.mocked(session.login);
 
 function renderAuthScreen() {
   return render(
-    <I18nProvider>
-      <AuthScreen onAuthenticated={() => {}} onContinueAsGuest={() => {}} />
-    </I18nProvider>,
+    <ThemeProvider>
+      <I18nProvider>
+        <AuthScreen onAuthenticated={() => {}} onContinueAsGuest={() => {}} />
+      </I18nProvider>
+    </ThemeProvider>,
   );
 }
 

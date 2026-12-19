@@ -5,6 +5,8 @@ import { getIdentityStatus, login, register, SessionInfo } from '../lib/session'
 import { useI18n } from '../lib/use-i18n';
 import { navigate } from '../lib/route';
 import { PasswordInput } from './ui/PasswordInput';
+import { ThemeToggle } from './ui/ThemeToggle';
+import { LanguageToggle } from './ui/LanguageToggle';
 
 interface AuthScreenProps {
   onAuthenticated: (session: SessionInfo) => void;
@@ -95,6 +97,11 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
     <div className="auth-screen">
       <div className="auth-blob auth-blob-a" aria-hidden="true" />
       <div className="auth-blob auth-blob-b" aria-hidden="true" />
+      {/* ANCLORA_AUTH_LOGIN_SCREEN_CONTRACT: exactly two compact icon controls, theme and language. */}
+      <div className="auth-prefs">
+        <LanguageToggle />
+        <ThemeToggle />
+      </div>
 
       <div className="auth-card">
         {onClose && (
@@ -215,6 +222,11 @@ export const AuthScreen = ({ onAuthenticated, onContinueAsGuest, onClose, initia
             <a className="auth-social auth-identity" href="/api/auth/identity/start">{t('auth.identityContinue')}</a>
             {identityNotice && <StatusFlag testId="identity-flag" title={t('auth.identityNoticeTitle')} message={identityNotice} />}
           </div>
+        )}
+        {identityEnabled && (
+          <p className="auth-identity-recover">
+            <a className="auth-link" href="https://anclora-identity.anclora.com/password/recover?client_id=anclora-shiftimport">{t('auth.identityRecover')}</a>
+          </p>
         )}
         <div className="auth-social-row">
           <a className="auth-social" href="/api/auth/oauth/google/start">Google</a>

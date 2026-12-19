@@ -6217,6 +6217,8 @@ button[aria-busy='true'] {
     radial-gradient(60% 50% at 50% 0%, color-mix(in srgb, var(--color-accent) 18%, transparent), transparent),
     var(--color-bg, #0f1739);
 }
+.auth-prefs { position: absolute; top: max(var(--space-md), env(safe-area-inset-top, 0px)); right: max(var(--space-md), env(safe-area-inset-right, 0px)); z-index: 2; display: flex; gap: var(--space-sm, 8px); }
+.auth-identity-recover { margin: var(--space-xs, 6px) 0 0; text-align: center; font-size: 0.8125rem; }
 .auth-blob {
   position: absolute;
   border-radius: 9999px;
