@@ -853,7 +853,11 @@ export const TeamImportModal = ({
         return;
       }
       for (const entry of preview) {
-        results.push({ row: entry.row, ok: true, created: entry.newShifts.length });
+        results.push({
+          row: entry.row,
+          ok: true,
+          created: futureResult.deduplicated ? 0 : (preview.length === 1 ? futureResult.future.createdAssignmentCount : entry.newShifts.length),
+        });
       }
       console.info('Atomic future team import confirmed', futureResult);
     } else {
@@ -916,7 +920,7 @@ export const TeamImportModal = ({
   const totals = {
     employees: preview.length,
     created: preview.reduce((sum, entry) => sum + entry.newCount, 0),
-    conflicts: preview.reduce((sum, entry) => sum + entry.conflictCount, 0),
+    conflicts: preview.reduce((sum, entry) => sum + entry.conflictDetails.filter((detail) => !conflictChoices[detail.key]).length, 0),
     duplicates: preview.reduce((sum, entry) => sum + entry.unchangedCount, 0),
     ignored: sheetSummaries.filter((s) => s.status !== 'processed').length,
     errors: rowDiagnostics.length,

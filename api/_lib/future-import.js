@@ -593,7 +593,7 @@ export async function confirmFutureImport(sql, ctx, input = {}) {
   const hasPlanRows = evaluation.planEntryCount > 0;
   const planChanged = hasPlanRows && hasImportDifferences(evaluation.outcomes);
   let duplicateKind = null;
-  if (existingImport && planApplied) duplicateKind = 'DUPLICATE_FILE';
+  if (existingImport && planApplied && !planChanged) duplicateKind = 'DUPLICATE_FILE';
   else if (hasPlanRows && !planChanged) {
     const sameDocument = (await sql`
       SELECT 1 AS found FROM imports
