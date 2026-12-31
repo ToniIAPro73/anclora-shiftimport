@@ -334,7 +334,7 @@ describe('TeamImportModal (Select-All feedback, not a silent no-op)', () => {
     expect(screen.getByText('0 seleccionados de 2')).toBeTruthy();
     expect(screen.getByText('Resuelve los empleados nuevos antes de seleccionarlos.')).toBeTruthy();
 
-    fireEvent.click(screen.getByText('Seleccionar todos'));
+    fireEvent.click(screen.getByTestId('team-import-toggle-all'));
     // Still 0 — the button is a legitimate no-op here (nothing eligible),
     // but the state is never silent: count + guidance stay visible.
     expect(screen.getByText('0 seleccionados de 2')).toBeTruthy();
@@ -359,7 +359,10 @@ describe('TeamImportModal (Select-All feedback, not a silent no-op)', () => {
     fireEvent.change(input, { target: { files: [csvFile()] } });
 
     await waitFor(() => expect(screen.getByText('2 detectados · 1 reconocidos · 0 inactivos · 1 nuevos · 0 ambiguos')).toBeTruthy());
-    fireEvent.click(screen.getByText('Seleccionar todos'));
+    // Initially the sole recognized row is auto-selected; toggling off deselects it, toggling back selects only recognized rows.
+    fireEvent.click(screen.getByTestId('team-import-toggle-all'));
+    expect(screen.getByText('0 seleccionados de 2')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('team-import-toggle-all'));
 
     expect(screen.getByText('1 seleccionados de 2')).toBeTruthy();
     // Not "none eligible" — a recognized row exists, so no guidance banner.
@@ -387,7 +390,7 @@ describe('TeamImportModal ("Crear todos los nuevos" bulk create)', () => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [csvFile()] } });
 
-    await waitFor(() => expect(screen.getByText('Seleccionar todos')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('team-import-toggle-all')).toBeTruthy());
     expect(screen.queryByText(/Crear \d+ empleados nuevos/)).toBeNull();
   });
 
@@ -699,7 +702,7 @@ describe('TeamImportModal — PLANNER imports only what is already recognised in
   const upload = async () => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [csvFile()] } });
-    await waitFor(() => expect(screen.getByText('Seleccionar todos')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('team-import-toggle-all')).toBeTruthy());
   };
 
   it('B1: a recognised in-scope row can be selected', async () => {

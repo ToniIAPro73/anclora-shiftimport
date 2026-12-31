@@ -139,11 +139,13 @@ function toDomainShift(shift: DetectedTeamEmployee['shifts'][number], sourceForm
   };
 }
 
+const HHMM_24_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
 function isImportableTeamShift(shift: Shift, includeFuture: boolean, cutoff: string): boolean {
   if (shift.date < cutoff) return true;
   if (!includeFuture) return false;
   const requiresTimes = shiftTypeCountsAsWork(shift.shiftType ?? 'Regular');
-  return !requiresTimes || Boolean(shift.startTime && shift.endTime);
+  return !requiresTimes || (HHMM_24_RE.test(shift.startTime) && HHMM_24_RE.test(shift.endTime));
 }
 
 function periodOf(dateIso: string): { year: number; month: number } {
@@ -233,6 +235,7 @@ export const TeamImportModal = ({
   // Creating / reactivating employees is administrative; a PLANNER only imports rows recognised inside its scope.
   const canManageEmployees = !sessionRole || isAdminRole(sessionRole);
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [employeeSearch, setEmployeeSearch] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkResult, setBulkResult] = useState<{ created: number; existing: number; failed: number } | null>(null);
   // Fallback diagnosis (single source of truth: analyzeDocumentFile +
@@ -549,11 +552,24 @@ export const TeamImportModal = ({
     )));
   };
 
-  const handleSelectAll = () => {
+  const handleToggleAll = (checked: boolean) => {
+    setError('');
     setRows((current) => current.map((row) => (
-      row.status === 'recognized' && row.resolvedEmployeeId ? { ...row, selected: true } : row
+      row.status === 'recognized' && row.resolvedEmployeeId ? { ...row, selected: checked } : row
     )));
   };
+
+  const normalizeSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const searchNeedle = normalizeSearch(employeeSearch);
+  const matchesEmployeeSearch = (row: TeamRow) => {
+    if (!searchNeedle) return true;
+    return normalizeSearch(row.name).includes(searchNeedle)
+      || normalizeSearch(row.externalEmployeeId ?? '').includes(searchNeedle);
+  };
+  const filteredEligibleRows = eligibleRows.filter(matchesEmployeeSearch);
+  const filteredRows = rows.filter(matchesEmployeeSearch);
+  const allEligibleSelected = eligibleRows.length > 0 && eligibleRows.every((row) => row.selected);
+  const someEligibleSelected = eligibleRows.some((row) => row.selected) && !allEligibleSelected;
 
   const createEmployee = async (row: TeamRow) => {
     updateRow(row.key, { busy: true });
@@ -880,11 +896,9 @@ export const TeamImportModal = ({
       onImported();
     } catch (err) {
       console.error('Team import persistence failed', err);
-      const detail = err instanceof ApiError && err.code
-        ? ` (${err.code})`
-        : err instanceof ApiError && err.status
-          ? ` (HTTP ${err.status})`
-          : '';
+      const detail = err instanceof ApiError
+        ? ` (${err.code ? `${err.code} · ` : ''}HTTP ${err.status}${err.message ? `: ${err.message}` : ''})`
+        : '';
       setError(`${t('importConflict.importSaveFailed')}${detail}`);
     } finally {
       setImporting(false);
@@ -1092,20 +1106,37 @@ export const TeamImportModal = ({
               </p>
             )}
             {eligibleRows.length > 1 && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontSize: '0.8rem', fontWeight: 700 }}>
-                <span>{t('teamImport.scopeLabel')}</span>
-                <select className="modal-input" style={{ width: 'auto', minWidth: '220px' }} value={scopeValue} onChange={(event) => handleScopeChange(event.target.value)} data-testid="team-import-scope">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontSize: '0.8rem', fontWeight: 700 }}>
+                <label htmlFor="team-import-scope-select">{t('teamImport.scopeLabel')}</label>
+                <input
+                  type="search"
+                  className="modal-input"
+                  value={employeeSearch}
+                  onChange={(event) => setEmployeeSearch(event.target.value)}
+                  placeholder={locale === 'en' ? 'Search by name or ID…' : 'Buscar por nombre o ID…'}
+                  aria-label={locale === 'en' ? 'Search employee by name or ID' : 'Buscar empleado por nombre o ID'}
+                  data-testid="team-import-scope-search"
+                  style={{ width: 'auto', minWidth: '200px', flex: '0 1 240px' }}
+                />
+                <select
+                  id="team-import-scope-select"
+                  className="modal-input"
+                  style={{ width: 'auto', minWidth: '220px', flex: '1 1 240px' }}
+                  value={scopeValue}
+                  onChange={(event) => handleScopeChange(event.target.value)}
+                  data-testid="team-import-scope"
+                >
                   <option value="ALL">{t('teamImport.scopeAll', { count: eligibleRows.length })}</option>
-                  {eligibleRows.map((row) => <option key={row.key} value={row.key}>{row.name}</option>)}
+                  {filteredEligibleRows.map((row) => <option key={row.key} value={row.key}>{row.name}{row.externalEmployeeId ? ` (ID ${row.externalEmployeeId})` : ''}</option>)}
                   {scopeValue === 'CUSTOM' && <option value="CUSTOM" disabled>{t('teamImport.scopeCustom')}</option>}
                 </select>
-              </label>
+              </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
               <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>
                 {t('teamImport.selectedCount', { selected: selectedRows.length, total: rosterCounts.total })}
               </span>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                 {canManageEmployees && rosterCounts.new > 0 && (
                   <button
                     type="button"
@@ -1116,9 +1147,36 @@ export const TeamImportModal = ({
                     {t('teamImport.bulkCreateAction', { count: rosterCounts.new })}
                   </button>
                 )}
-                <button type="button" className="btn-outline" onClick={handleSelectAll} style={{ padding: '8px 14px', fontWeight: 700 }}>
-                  {t('teamImport.selectAll')}
-                </button>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-soft)',
+                    background: 'var(--panel-muted-bg)',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: eligibleRows.length === 0 ? 'not-allowed' : 'pointer',
+                    opacity: eligibleRows.length === 0 ? 0.55 : 1,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={allEligibleSelected}
+                    disabled={eligibleRows.length === 0}
+                    ref={(el) => { if (el) el.indeterminate = someEligibleSelected; }}
+                    onChange={(event) => handleToggleAll(event.target.checked)}
+                    data-testid="team-import-toggle-all"
+                    style={{ width: '16px', height: '16px', accentColor: 'var(--color-accent)', cursor: eligibleRows.length === 0 ? 'not-allowed' : 'pointer' }}
+                  />
+                  <span>
+                    {allEligibleSelected
+                      ? (locale === 'en' ? 'Deselect all' : 'Deseleccionar todos')
+                      : t('teamImport.selectAll')}
+                  </span>
+                </label>
               </div>
             </div>
             {noneEligible && (
@@ -1175,7 +1233,7 @@ export const TeamImportModal = ({
               </div>
             )}
             <div style={{ overflowY: 'auto', display: 'grid', gap: '8px', paddingRight: '4px', flex: 1, minHeight: 0 }}>
-              {rows.map((row) => (
+              {filteredRows.map((row) => (
                 <div
                   key={row.key}
                   style={{
