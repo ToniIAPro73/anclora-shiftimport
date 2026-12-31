@@ -4,7 +4,7 @@
  * these domain properties are derived from the canonical type and interval.
  */
 const ABSENCE_TYPES = new Set(['ausencia', 'ausencias', 'absence', 'absences']);
-const AREA_REST_TYPES = new Set(['libre', 'día libre', 'dia libre', 'day off', 'off']);
+const AREA_REST_TYPES = new Set(['libre', 'día libre', 'dia libre', 'day off', 'off', 'dl', 'aj']);
 const GLOBAL_ABSENCE_FULL_DAY_TYPES = new Set(['vacaciones', 'baja', 'leave', 'sick leave']);
 const FULL_DAY_TYPES = new Set([...AREA_REST_TYPES, ...GLOBAL_ABSENCE_FULL_DAY_TYPES]);
 

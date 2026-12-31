@@ -26,15 +26,19 @@ export function findDomainShiftConflict(
   const normalizedIncoming = normalizeShift(incoming);
   const incomingType = getShiftType(normalizedIncoming);
   const incomingSemantics = getShiftTypeSemantics(incomingType);
-  const comparable = current.filter((shift) => (
-    shift.id !== normalizedIncoming.id && shift.date === normalizedIncoming.date
-  ));
+  const comparable = current.filter((shift) => {
+    if (shift.id === normalizedIncoming.id || shift.date !== normalizedIncoming.date) return false;
+    if (normalizedIncoming.employeeId && shift.employeeId && shift.employeeId !== normalizedIncoming.employeeId) return false;
+    if (shift.effectiveState && shift.effectiveState !== 'EFFECTIVE') return false;
+    if (String(shift.shiftType ?? shift.location ?? '').trim().toLowerCase() === 'jt') return false;
+    return true;
+  });
 
   for (const existing of comparable) {
     const existingType = getShiftType(existing);
     const existingSemantics = getShiftTypeSemantics(existingType);
     const differentAreas = Boolean(normalizedIncoming.areaId && existing.areaId && normalizedIncoming.areaId !== existing.areaId);
-    const isAreaRest = (type: string) => ['libre', 'día libre', 'dia libre', 'day off', 'off'].includes(type.trim().toLowerCase());
+    const isAreaRest = (type: string) => ['libre', 'día libre', 'dia libre', 'day off', 'off', 'dl', 'aj'].includes(type.trim().toLowerCase());
     if (differentAreas && (isAreaRest(incomingType) || isAreaRest(existingType))) {
       continue;
     }

@@ -4,7 +4,6 @@ import { detectCalendarContextFromItems, parseShiftsFromItems } from './parse-it
 import { mergeShiftTypeOverrides, SHIFT_TYPE_PRESET_EXAMPLE } from '../../lib/shift-types';
 import { PdfTextItem } from '../core/text-items';
 import {
-  TYPE_A_EXPECTED,
   TYPE_A_EXPECTED_WITH_PRESET,
   TYPE_A_FIXTURE_ITEMS,
   TYPE_A_SELECTOR,
@@ -39,10 +38,10 @@ describe('calendar context detection', () => {
 });
 
 describe('parseShiftsFromItems — TYPE_A fixture', () => {
-  it('produces the golden normalized result without company preset', () => {
+  it('resolves DL and AJ to Libre without loading the company preset', () => {
     const context = detectCalendarContextFromItems(TYPE_A_FIXTURE_ITEMS);
     const shifts = parseShiftsFromItems(TYPE_A_FIXTURE_ITEMS, context, TYPE_A_SELECTOR);
-    expect(summarize(shifts)).toEqual(TYPE_A_EXPECTED);
+    expect(summarize(shifts)).toEqual(TYPE_A_EXPECTED_WITH_PRESET);
   });
 
   it('resolves DL and ignores AJ with the preset loaded', () => {

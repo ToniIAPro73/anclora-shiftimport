@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, CalendarCheck, CalendarClock, CalendarOff, Clock, EyeOff, Gauge, HeartPulse, Settings2, Star, Target, Umbrella } from 'lucide-react';
+import { BarChart3, CalendarCheck, CalendarClock, CalendarOff, CalendarRange, Clock, EyeOff, Gauge, HeartPulse, Settings2, Star, Target, Umbrella } from 'lucide-react';
 import type { Shift } from '../../lib/types';
 import { computeEffectiveStats, evaluateAnnualTarget } from '../../lib/effective-calendar.js';
 import type { ContractEvaluation, StatsBucket } from '../../lib/effective-calendar.js';
@@ -12,6 +12,7 @@ import { formatDuration } from './format-duration';
 import { ModalShell } from '../ui/ModalShell';
 import { SegmentedTabs, type SegmentedTab } from '../ui/SegmentedTabs';
 import { HeroMetric, MetricCard, PlannedCard } from './StatsCards';
+import { WeeklyBreakdownModal } from './WeeklyBreakdownModal';
 import { NEUTRAL_ACCENT, shiftAccentStyle } from './stats-accents';
 import './EffectiveStatsPanel.css';
 import './CalendarModals.css';
@@ -70,7 +71,7 @@ interface StatisticsModalProps {
 const ICON = 18;
 
 function PeriodPanel({
-  heading, contextLabel, primary, primaryLabel, workedDaysLabel, planned, provisionalReviewDays = 0, noData, t, locale, testId,
+  heading, contextLabel, primary, primaryLabel, workedDaysLabel, planned, provisionalReviewDays = 0, noData, onOpenWeeklyDetail, t, locale, testId,
 }: {
   heading: string;
   contextLabel: string;
@@ -80,6 +81,7 @@ function PeriodPanel({
   planned?: { bucket: StatsBucket; label: string };
   provisionalReviewDays?: number;
   noData: boolean;
+  onOpenWeeklyDetail?: () => void;
   t: Translate;
   locale: string;
   testId: string;
@@ -123,6 +125,19 @@ function PeriodPanel({
           testId={`${testId}-planned`}
         />}
       </div>
+      {onOpenWeeklyDetail && (
+        <div className="stats-modal__actions">
+          <button
+            type="button"
+            className="eff-button eff-button--ghost stats-modal__week-trigger"
+            onClick={onOpenWeeklyDetail}
+            data-testid="stats-weekly-detail-btn"
+          >
+            <CalendarRange size={16} aria-hidden="true" />
+            <span>{t('statsModal.weeklyDetail')}</span>
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -292,6 +307,7 @@ export function StatisticsModal({
 }: StatisticsModalProps) {
   const { t, locale } = useI18n();
   const [tab, setTab] = useState<Tab>('month');
+  const [isWeeklyOpen, setIsWeeklyOpen] = useState(false);
   const [remote, setRemote] = useState<RemoteCalendarStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -311,7 +327,13 @@ export function StatisticsModal({
     return () => { cancelled = true; };
   }, [isOpen, employeeId, areaId, year, month, refreshKey, attempt]);
 
-  useEffect(() => { if (isOpen) setTab('month'); }, [isOpen]);
+  useEffect(() => {
+    if (isOpen) {
+      setTab('month');
+    } else {
+      setIsWeeklyOpen(false);
+    }
+  }, [isOpen]);
 
   const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
   const local = useMemo<StatsData | null>(() => {
@@ -396,6 +418,7 @@ export function StatisticsModal({
   const monthNoData = data ? !monthHasVisibleData : false;
 
   return (
+    <>
     <ModalShell
       isOpen={isOpen}
       onClose={onClose}
@@ -404,6 +427,7 @@ export function StatisticsModal({
       width="100%"
       className="stats-modal"
       fitViewport
+      suppressEscape={isWeeklyOpen}
       closeAriaLabel={t('common.close')}
       closeTestId="stats-modal-close"
     >
@@ -437,6 +461,7 @@ export function StatisticsModal({
                 : undefined}
               provisionalReviewDays={monthRelation === 'PAST' ? data.month.realizedProvisionalReviewDays : monthRelation === 'FUTURE' ? data.month.plannedProvisionalReviewDays : data.month.realizedProvisionalReviewDays + data.month.plannedProvisionalReviewDays}
               noData={monthNoData}
+              onOpenWeeklyDetail={() => setIsWeeklyOpen(true)}
               t={t}
               locale={locale}
               testId="eff-month"
@@ -478,5 +503,19 @@ export function StatisticsModal({
         </div>
       </div>
     </ModalShell>
+    <WeeklyBreakdownModal
+      isOpen={isOpen && isWeeklyOpen}
+      onClose={() => setIsWeeklyOpen(false)}
+      shifts={localMonthShifts ?? []}
+      year={year}
+      month={month}
+      monthLabel={monthLabel}
+      today={today}
+      includedShiftTypes={target?.includedShiftTypes}
+      loading={loading && !data}
+      error={failed && !data ? t('statsModal.error') : null}
+      onRetry={() => setAttempt((value) => value + 1)}
+    />
+    </>
   );
 }

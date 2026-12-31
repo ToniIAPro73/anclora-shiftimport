@@ -9,7 +9,6 @@ import {
 } from './analysis';
 import { detectCalendarContextFromItems } from './parsers/parse-items';
 import {
-  TYPE_A_EXPECTED,
   TYPE_A_EXPECTED_WITH_PRESET,
   TYPE_A_FIXTURE_ITEMS,
   TYPE_A_SELECTOR,
@@ -53,15 +52,24 @@ describe('analyzeShiftsFromItems — happy path', () => {
     expect(analysis.invalidTimes).toBe(0);
   });
 
-  it('also yields the golden result without the preset (unknown tokens reduce confidence)', () => {
+  it('resolves DL and AJ to Libre without the preset while flagging unknown codes', () => {
     const context = detectCalendarContextFromItems(TYPE_A_FIXTURE_ITEMS);
     const { shifts, quality, analysis } = analyzeShiftsFromItems(TYPE_A_FIXTURE_ITEMS, context, TYPE_A_SELECTOR);
 
-    expect(summarize(shifts)).toEqual(TYPE_A_EXPECTED);
-    expect(analysis.unknownTokens).toEqual(['DL', 'AJ']);
-    expect(quality.warnings.filter((w) => w.code === 'UNKNOWN_SHIFT_TOKEN')).toHaveLength(2);
-    expect(quality.confidence).toBeLessThan(1);
-    expect(quality.state).not.toBe('CORRECT');
+    expect(summarize(shifts)).toEqual(TYPE_A_EXPECTED_WITH_PRESET);
+    expect(analysis.unknownTokens).toEqual([]);
+    expect(quality.state).toBe('CORRECT');
+    expect(quality.confidence).toBe(1);
+
+    const withUnknown = analyzeShiftsFromItems(
+      [...TYPE_A_FIXTURE_ITEMS.slice(0, -1), { text: 'DLV', x: 500, y: 200, width: 0, height: 0, page: 1 }],
+      context,
+      TYPE_A_SELECTOR,
+    );
+    expect(withUnknown.analysis.unknownTokens).toEqual(['DLV']);
+    expect(withUnknown.quality.warnings.filter((w) => w.code === 'UNKNOWN_SHIFT_TOKEN')).toHaveLength(1);
+    expect(withUnknown.quality.confidence).toBeLessThan(1);
+    expect(withUnknown.quality.state).not.toBe('CORRECT');
   });
 });
 

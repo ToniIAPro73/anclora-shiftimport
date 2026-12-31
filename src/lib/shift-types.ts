@@ -83,6 +83,8 @@ const DEFAULT_SHIFT_TYPE_ALIASES: Record<string, string> = {
   'dia libre': 'Libre',
   'day off': 'Libre',
   off: 'Libre',
+  dl: 'Libre',
+  aj: 'Libre',
   vacaciones: 'Vacaciones',
   'vac.': 'Vacaciones',
   vac: 'Vacaciones',

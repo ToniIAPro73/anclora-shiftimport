@@ -8,9 +8,14 @@ import { generateAssistantQuestions, AssistantQuestion } from '../../ingestion/a
 import { EmployeeSelector } from '../../ingestion/core/row-detection';
 import { detectCalendarContextFromItems } from '../../ingestion/parsers/parse-items';
 import {
-  TYPE_A_FIXTURE_ITEMS,
+  TYPE_A_FIXTURE_ITEMS as BASE_TYPE_A_FIXTURE_ITEMS,
 } from '../../ingestion/fixtures/type-a.fixture';
 import { ProfileAssistantPanel, AssistantCompletion } from './ProfileAssistantPanel';
+
+// DL and AJ now default to Libre; substitute genuinely unknown codes to keep testing the follow-up code round.
+const TYPE_A_FIXTURE_ITEMS = BASE_TYPE_A_FIXTURE_ITEMS.map((item) => (
+  item.text === 'DL' ? { ...item, text: 'XX' } : item.text === 'AJ' ? { ...item, text: 'YY' } : item
+));
 
 // GS-03 regression: on hybrid text+grid layouts the y-band around the picked
 // candidate can hold no data cells, so the band-based re-parse returns [].

@@ -20,9 +20,14 @@ import { IngestionError } from '../lib/ingestion-errors';
 import { parseShiftsFromItems, detectCalendarContextFromItems } from './parsers/parse-items';
 import { DocumentAnalysisResult } from './parsers/file';
 import {
-  TYPE_A_FIXTURE_ITEMS,
+  TYPE_A_FIXTURE_ITEMS as BASE_TYPE_A_FIXTURE_ITEMS,
   TYPE_A_SELECTOR,
 } from './fixtures/type-a.fixture';
+
+// DL and AJ now default to Libre; substitute genuinely unknown codes to keep testing unknown-code diagnosis/recovery.
+const TYPE_A_FIXTURE_ITEMS = BASE_TYPE_A_FIXTURE_ITEMS.map((item) => (
+  item.text === 'DL' ? { ...item, text: 'XX' } : item.text === 'AJ' ? { ...item, text: 'YY' } : item
+));
 
 setupLocalStorageMock();
 
@@ -99,22 +104,22 @@ describe('buildImportDiagnosis — canonical states', () => {
     expect(diagnostic?.blocking).toBe(true);
     expect(diagnostic?.recoverable).toBe(true);
     // Both codes accounted for — no silent omission.
-    expect(diagnostic?.tokens?.sort()).toEqual(['AJ', 'DL']);
+    expect(diagnostic?.tokens?.sort()).toEqual(['XX', 'YY']);
     expect(diagnostic?.affectedDays).toEqual([3, 5]);
     // One deterministic question per code.
     expect(questions.filter((question) => question.kind === 'shift-code')).toEqual([
-      { kind: 'shift-code', code: 'DL' },
-      { kind: 'shift-code', code: 'AJ' },
+      { kind: 'shift-code', code: 'XX' },
+      { kind: 'shift-code', code: 'YY' },
     ]);
   });
 
   it('B. guided recovery: defining the codes re-parses the missing days and persists the learning', () => {
     const analysis = analyzeItemsForImport(TYPE_A_FIXTURE_ITEMS, CONTEXT, TYPE_A_SELECTOR);
-    // Real fixture tokens: DL (day 3) as rest, AJ (day 5) as work with times.
+    // Unknown fixture tokens: XX (day 3) as rest, YY (day 5) as work with times.
     const realAnswers = {
       tokenMeanings: {
-        DL: { kind: 'rest' as const, shiftTypeId: 'Libre' },
-        AJ: { kind: 'work' as const, startTime: '08:00', endTime: '16:00' },
+        XX: { kind: 'rest' as const, shiftTypeId: 'Libre' },
+        YY: { kind: 'work' as const, startTime: '08:00', endTime: '16:00' },
       },
     };
 
@@ -129,15 +134,15 @@ describe('buildImportDiagnosis — canonical states', () => {
 
     // Learning persisted through the EXISTING override storage (no new mechanism).
     const profile = buildProfileFromAnswers(TYPE_A_FIXTURE_ITEMS, CONTEXT, analysis, realAnswers);
-    expect(profile.tokenAliases).toEqual({ DL: 'Libre', AJ: 'Regular' });
-    expect(profile.codeTimes).toEqual({ AJ: { startTime: '08:00', endTime: '16:00' } });
+    expect(profile.tokenAliases).toEqual({ XX: 'Libre', YY: 'Regular' });
+    expect(profile.codeTimes).toEqual({ YY: { startTime: '08:00', endTime: '16:00' } });
 
     saveFormatProfile(profile);
     // Repeat import of the same layout resolves the codes silently.
     const again = analyzeShiftsFromItems(TYPE_A_FIXTURE_ITEMS, CONTEXT, TYPE_A_SELECTOR);
     expect(again.analysis.unknownTokens).toEqual([]);
     expect(again.shifts.map((shift) => shift.date)).toContain('2026-08-05');
-    expect(resolveShiftTypeId('DL')).toBeNull(); // aliases applied by the panel, not the profile builder
+    expect(resolveShiftTypeId('XX')).toBeNull(); // aliases applied by the panel, not the profile builder
   });
 
   it('B. dismissed recovery downgrades to an explicit exclusion — still not silent', () => {

@@ -5,6 +5,108 @@
 .stats-modal__body { min-height: 0; }
 .stats-modal__panel { display: grid; gap: 14px; animation: modal-panel-in 0.18s ease both; }
 .stats-modal__provisional { margin: -4px 0 0; color: var(--text-muted); font-size: 0.82rem; line-height: 1.45; }
+.stats-modal__actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.stats-modal__week-trigger {
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-gold) 45%, var(--glass-border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-gold) 10%, var(--glass-bg));
+  color: var(--color-gold);
+  font-weight: 700;
+  cursor: pointer;
+}
+.stats-modal__week-trigger:hover {
+  background: color-mix(in srgb, var(--color-gold) 18%, var(--glass-bg));
+}
+@media (max-width: 640px) {
+  .stats-modal__week-trigger { width: 100%; }
+}
+
+/* Weekly breakdown modal (mobile-first cards) */
+.weekly-stats { display: grid; gap: 12px; min-width: 0; }
+.weekly-stats__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: var(--panel-muted-bg);
+}
+.weekly-stats__month { color: var(--text-primary); font-size: 0.98rem; font-weight: 800; }
+.weekly-stats__month-total { color: var(--color-gold); font-size: 0.9rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.weekly-stats__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.weekly-stats__card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background: var(--glass-bg);
+}
+.weekly-stats__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.weekly-stats__title-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.weekly-stats__week-label { color: var(--text-primary); font-size: 0.94rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.weekly-stats__partial-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-gold) 45%, var(--border-soft));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-gold) 12%, transparent);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.weekly-stats__week-total { color: var(--color-gold); font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.weekly-stats__types { margin: 0; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
+.weekly-stats__type-row {
+  --metric-accent: var(--color-accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.88rem;
+  min-width: 0;
+}
+.weekly-stats__type-name { display: inline-flex; align-items: center; gap: 8px; color: var(--text-muted); font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.weekly-stats__dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 999px; background: var(--metric-accent); }
+.weekly-stats__type-value { margin: 0; color: var(--text-primary); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.weekly-stats__zero { margin: 0; padding-top: 6px; border-top: 1px solid var(--border-soft); color: var(--text-subtle); font-size: 0.84rem; font-weight: 600; }
+.weekly-stats__footer { display: flex; justify-content: flex-end; gap: 8px; }
+.weekly-stats__footer .eff-button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--color-gold) 40%, var(--glass-border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-gold) 8%, var(--glass-bg));
+  color: var(--text-primary);
+  font-weight: 700;
+  cursor: pointer;
+}
+.weekly-stats__footer .eff-button:hover {
+  background: color-mix(in srgb, var(--color-gold) 16%, var(--glass-bg));
+}
+@media (min-width: 768px) {
+  .weekly-stats__list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .weekly-stats__footer .eff-button { width: 100%; justify-content: center; min-height: 44px; }
+}
 @keyframes modal-panel-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .stats-modal__panel { animation: none; } }
 

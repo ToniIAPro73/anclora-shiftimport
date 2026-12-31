@@ -83,6 +83,7 @@ describe('parseEmployeeShiftsFromFile — CSV TYPE_A', () => {
     expect(summarize(shifts)).toEqual([
       { date: '2026-08-01', startTime: '17:00', endTime: '01:00', shiftType: 'Regular', isValid: true },
       { date: '2026-08-02', startTime: '', endTime: '', shiftType: 'Libre', isValid: true },
+      { date: '2026-08-03', startTime: '', endTime: '', shiftType: 'Libre', isValid: true },
       { date: '2026-08-04', startTime: '08:00', endTime: '12:00', shiftType: 'Regular', isValid: true },
       { date: '2026-08-04', startTime: '16:00', endTime: '20:00', shiftType: 'Regular', isValid: true },
       { date: '2026-08-05', startTime: '', endTime: '', shiftType: 'Libre', isValid: true },

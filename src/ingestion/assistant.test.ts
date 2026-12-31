@@ -71,17 +71,21 @@ describe('generateAssistantQuestions', () => {
   });
 
   it('emits shift-code questions for unknown code-like row tokens', () => {
-    // Without the company preset, DL/AJ are unknown tokens in Ana's row.
-    const analysis = analyzeItemsForImport(TYPE_A_FIXTURE_ITEMS, CONTEXT, TYPE_A_SELECTOR);
-    expect(analysis.unknownTokens).toEqual(['DL', 'AJ']);
+    const itemsWithUnknown = [
+      ...TYPE_A_FIXTURE_ITEMS.filter((item) => item.text !== 'DL' && item.text !== 'AJ'),
+      { text: 'XY', x: 300, y: 200, width: 0, height: 0, page: 1 },
+      { text: 'DLV', x: 500, y: 200, width: 0, height: 0, page: 1 },
+    ];
+    const analysis = analyzeItemsForImport(itemsWithUnknown, CONTEXT, TYPE_A_SELECTOR);
+    expect(analysis.unknownTokens).toEqual(['XY', 'DLV']);
 
     // Short code-like tokens are asked as shift-code (type + times), so the
     // answer can actually re-parse the cell — never a silent drop.
-    const questions = generateAssistantQuestions(TYPE_A_FIXTURE_ITEMS, CONTEXT, analysis);
+    const questions = generateAssistantQuestions(itemsWithUnknown, CONTEXT, analysis);
     const tokenQuestions = questions.filter((q) => q.kind === 'shift-code');
     expect(tokenQuestions).toEqual([
-      { kind: 'shift-code', code: 'DL' },
-      { kind: 'shift-code', code: 'AJ' },
+      { kind: 'shift-code', code: 'XY' },
+      { kind: 'shift-code', code: 'DLV' },
     ]);
   });
 

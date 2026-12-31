@@ -24,7 +24,8 @@ describe('expandShiftTokens — footnote-annotated codes', () => {
   });
 
   it('does not resolve an unknown code just because it carries a footnote', () => {
-    expect(expandShiftTokens('AJ [2]')).toEqual([]);
+    expect(expandShiftTokens('DLV [2]')).toEqual([]);
+    expect(expandShiftTokens('XY [2]')).toEqual([]);
   });
 
   it('leaves literal times untouched (no bracket to strip)', () => {

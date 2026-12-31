@@ -67,6 +67,46 @@ describe('ShiftModal close consistency', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('hides time inputs for Libre, clears residual hours on save, and restores hours when switching back to Regular', () => {
+    const onSave = vi.fn();
+    render(
+      <I18nProvider>
+        <ShiftModal isOpen editingShift={null} defaultDate="2027-01-29" onClose={() => {}} onSave={onSave} />
+      </I18nProvider>,
+    );
+
+    const startInput = screen.getByLabelText(/Hora inicio/i) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/Hora fin/i) as HTMLInputElement;
+    fireEvent.change(startInput, { target: { value: '09:30' } });
+    fireEvent.change(endInput, { target: { value: '17:30' } });
+
+    // Switch type to Libre via the SearchableSelect.
+    fireEvent.click(screen.getByRole('button', { name: /^Tipo$/i }));
+    fireEvent.click(screen.getByRole('option', { name: /Día libre/i }));
+
+    expect(screen.queryByLabelText(/Hora inicio/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Hora fin/i)).not.toBeInTheDocument();
+
+    // Switch back to Regular: previous timed hours are restored.
+    fireEvent.click(screen.getByRole('button', { name: /^Tipo$/i }));
+    fireEvent.click(screen.getByRole('option', { name: /^Regular$/i }));
+    expect((screen.getByLabelText(/Hora inicio/i) as HTMLInputElement).value).toBe('09:30');
+    expect((screen.getByLabelText(/Hora fin/i) as HTMLInputElement).value).toBe('17:30');
+
+    // Switch back to Libre and confirm: payload has empty times.
+    fireEvent.click(screen.getByRole('button', { name: /^Tipo$/i }));
+    fireEvent.click(screen.getByRole('option', { name: /Día libre/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar|Guardar/i }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      date: '2027-01-29',
+      location: 'Libre',
+      startTime: '',
+      endTime: '',
+    });
+  });
 });
 
 describe('ShiftModal acknowledgement connection (UXR-F3-M03 / CX-F06)', () => {

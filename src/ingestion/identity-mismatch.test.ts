@@ -24,7 +24,7 @@ import { DocumentAnalysisResult } from './parsers/file';
 import { detectCalendarContextFromItems, parseShiftsFromItems } from './parsers/parse-items';
 import { TYPE_A_PROFILE } from './profiles/type-a';
 import {
-  TYPE_A_EXPECTED,
+  TYPE_A_EXPECTED_WITH_PRESET as TYPE_A_EXPECTED,
   TYPE_A_FIXTURE_ITEMS,
   TYPE_A_SELECTOR,
 } from './fixtures/type-a.fixture';

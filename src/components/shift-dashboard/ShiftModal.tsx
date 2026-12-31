@@ -1,4 +1,4 @@
-import { useId, useState, useEffect } from 'react';
+import { useId, useState, useEffect, useRef } from 'react';
 import { Shift } from '../../lib/types';
 import { getShiftType, normalizeShiftTypeLabel, preserveShiftTimesOnTypeChange } from '../../lib/shifts';
 import { getShiftTypes, getShiftTypeSemantics } from '../../lib/shift-types';
@@ -71,17 +71,27 @@ export const ShiftModal = ({
   const [ackStatus, setAckStatus] = useState<'PENDING' | 'ACKNOWLEDGED'>('PENDING');
   const [ackAction, setAckAction] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [timeValidationError, setTimeValidationError] = useState(false);
+  const lastTimedHoursRef = useRef<{ startTime: string; endTime: string }>({ startTime: '08:00', endTime: '15:00' });
 
   useEffect(() => {
     setTimeValidationError(false);
     if (editingShift) {
+      const resolvedType = getShiftType(editingShift);
+      const isEditingAllDay = getShiftTypeSemantics(resolvedType).allDay;
+      lastTimedHoursRef.current = {
+        startTime: isEditingAllDay ? '08:00' : (editingShift.startTime || '08:00'),
+        endTime: isEditingAllDay ? '15:00' : (editingShift.endTime || '15:00'),
+      };
       setFormData({
         ...editingShift,
-        location: getShiftType(editingShift),
+        location: resolvedType,
+        startTime: isEditingAllDay ? '' : editingShift.startTime,
+        endTime: isEditingAllDay ? '' : editingShift.endTime,
       });
       setAckStatus(editingShift.acknowledgementStatus ?? 'PENDING');
       setAckAction('idle');
     } else {
+      lastTimedHoursRef.current = { startTime: '08:00', endTime: '15:00' };
       setFormData({
         id: crypto.randomUUID(),
         date: defaultDate ?? maxDate ?? getOperationalDate(),
@@ -212,8 +222,14 @@ export const ShiftModal = ({
     );
   }
 
+  const isAllDayType = getShiftTypeSemantics(formData.location).allDay;
+
   const updateTime = (field: 'startTime' | 'endTime', value: string) => {
     const nextValue = value;
+    lastTimedHoursRef.current = {
+      ...lastTimedHoursRef.current,
+      [field]: nextValue,
+    };
     setFormData((current) => ({ ...current, [field]: nextValue }));
     if (is24HourTime(field === 'startTime' ? nextValue : formData.startTime)
       && is24HourTime(field === 'endTime' ? nextValue : formData.endTime)) {
@@ -222,14 +238,15 @@ export const ShiftModal = ({
   };
 
   const handleSave = () => {
-    if (getShiftTypeSemantics(formData.location).timed
+    if (!isAllDayType
+      && getShiftTypeSemantics(formData.location).timed
       && (!is24HourTime(formData.startTime) || !is24HourTime(formData.endTime))) {
       setTimeValidationError(true);
       return;
     }
     setTimeValidationError(false);
     // Whole-day types (Día libre, Vacaciones, Baja) never carry hours.
-    onSave(getShiftTypeSemantics(formData.location).allDay ? { ...formData, startTime: '', endTime: '' } : formData);
+    onSave(isAllDayType ? { ...formData, startTime: '', endTime: '' } : formData);
   };
 
   const fieldLabelStyle = { display: 'block', fontSize: '0.75rem', fontWeight: '700', marginBottom: 'var(--space-xs)', textTransform: 'uppercase', color: 'var(--color-accent)' } as const;
@@ -288,79 +305,81 @@ export const ShiftModal = ({
             {maxDate && <p className="modal-field-hint" role="note">{t('shiftModal.historicalOnly')}</p>}
           </div>
 
-          <div className="shift-modal__times">
-            <div>
-              <label htmlFor={`${fieldId}-start`} style={fieldLabelStyle}>
-                {t('shiftModal.startLabel')}
-              </label>
-              {useMobileTimeEntry ? (
-                <ShiftTimePicker
-                  id={`${fieldId}-start`}
-                  label={t('shiftModal.startLabel')}
-                  value={formData.startTime}
-                  disabled={isSaving}
-                  onChange={(value) => updateTime('startTime', value)}
-                  labels={{
-                    open: t('shiftModal.timePickerOpen'),
-                    clock: t('shiftModal.timePickerClock'),
-                    keyboard: t('shiftModal.timePickerKeyboard'),
-                    hour: t('shiftModal.timePickerHour'),
-                    minute: t('shiftModal.timePickerMinute'),
-                    clear: t('shiftModal.timePickerClear'),
-                    cancel: t('common.cancel'),
-                    set: t('shiftModal.timePickerSet'),
-                    invalid: t('shiftModal.timePickerInvalid'),
-                  }}
-                />
-              ) : (
-                <input
-                  id={`${fieldId}-start`}
-                  type="time"
-                  className="modal-input"
-                  value={formData.startTime}
-                  onChange={e => updateTime('startTime', e.target.value)}
-                />
+          {!isAllDayType && (
+            <div className="shift-modal__times">
+              <div>
+                <label htmlFor={`${fieldId}-start`} style={fieldLabelStyle}>
+                  {t('shiftModal.startLabel')}
+                </label>
+                {useMobileTimeEntry ? (
+                  <ShiftTimePicker
+                    id={`${fieldId}-start`}
+                    label={t('shiftModal.startLabel')}
+                    value={formData.startTime}
+                    disabled={isSaving}
+                    onChange={(value) => updateTime('startTime', value)}
+                    labels={{
+                      open: t('shiftModal.timePickerOpen'),
+                      clock: t('shiftModal.timePickerClock'),
+                      keyboard: t('shiftModal.timePickerKeyboard'),
+                      hour: t('shiftModal.timePickerHour'),
+                      minute: t('shiftModal.timePickerMinute'),
+                      clear: t('shiftModal.timePickerClear'),
+                      cancel: t('common.cancel'),
+                      set: t('shiftModal.timePickerSet'),
+                      invalid: t('shiftModal.timePickerInvalid'),
+                    }}
+                  />
+                ) : (
+                  <input
+                    id={`${fieldId}-start`}
+                    type="time"
+                    className="modal-input"
+                    value={formData.startTime}
+                    onChange={e => updateTime('startTime', e.target.value)}
+                  />
+                )}
+              </div>
+              <div>
+                <label htmlFor={`${fieldId}-end`} style={fieldLabelStyle}>
+                  {t('shiftModal.endLabel')}
+                </label>
+                {useMobileTimeEntry ? (
+                  <ShiftTimePicker
+                    id={`${fieldId}-end`}
+                    label={t('shiftModal.endLabel')}
+                    value={formData.endTime}
+                    disabled={isSaving}
+                    onChange={(value) => updateTime('endTime', value)}
+                    labels={{
+                      open: t('shiftModal.timePickerOpen'),
+                      clock: t('shiftModal.timePickerClock'),
+                      keyboard: t('shiftModal.timePickerKeyboard'),
+                      hour: t('shiftModal.timePickerHour'),
+                      minute: t('shiftModal.timePickerMinute'),
+                      clear: t('shiftModal.timePickerClear'),
+                      cancel: t('common.cancel'),
+                      set: t('shiftModal.timePickerSet'),
+                      invalid: t('shiftModal.timePickerInvalid'),
+                    }}
+                  />
+                ) : (
+                  <input
+                    id={`${fieldId}-end`}
+                    type="time"
+                    className="modal-input"
+                    value={formData.endTime}
+                    onChange={e => updateTime('endTime', e.target.value)}
+                  />
+                )}
+              </div>
+              {timeValidationError && (
+                <p className="shift-modal__feedback" role="alert" data-testid="shift-modal-time-error">
+                  {locale === 'es' ? 'Introduce ambas horas en formato 24 h (HH:MM).' : 'Enter both times in 24-hour format (HH:MM).'}
+                </p>
               )}
             </div>
-            <div>
-              <label htmlFor={`${fieldId}-end`} style={fieldLabelStyle}>
-                {t('shiftModal.endLabel')}
-              </label>
-              {useMobileTimeEntry ? (
-                <ShiftTimePicker
-                  id={`${fieldId}-end`}
-                  label={t('shiftModal.endLabel')}
-                  value={formData.endTime}
-                  disabled={isSaving}
-                  onChange={(value) => updateTime('endTime', value)}
-                  labels={{
-                    open: t('shiftModal.timePickerOpen'),
-                    clock: t('shiftModal.timePickerClock'),
-                    keyboard: t('shiftModal.timePickerKeyboard'),
-                    hour: t('shiftModal.timePickerHour'),
-                    minute: t('shiftModal.timePickerMinute'),
-                    clear: t('shiftModal.timePickerClear'),
-                    cancel: t('common.cancel'),
-                    set: t('shiftModal.timePickerSet'),
-                    invalid: t('shiftModal.timePickerInvalid'),
-                  }}
-                />
-              ) : (
-                <input
-                  id={`${fieldId}-end`}
-                  type="time"
-                  className="modal-input"
-                  value={formData.endTime}
-                  onChange={e => updateTime('endTime', e.target.value)}
-                />
-              )}
-            </div>
-            {timeValidationError && (
-              <p className="shift-modal__feedback" role="alert" data-testid="shift-modal-time-error">
-                {locale === 'es' ? 'Introduce ambas horas en formato 24 h (HH:MM).' : 'Enter both times in 24-hour format (HH:MM).'}
-              </p>
-            )}
-          </div>
+          )}
 
           <div>
             <label style={fieldLabelStyle}>
@@ -371,11 +390,23 @@ export const ShiftModal = ({
               value={formData.location}
               onChange={(typeId) => {
                 const nextType = normalizeShiftTypeLabel(typeId) || typeId.trim() || 'Regular';
+                const nextIsAllDay = getShiftTypeSemantics(nextType).allDay;
+                if (!isAllDayType && nextIsAllDay) {
+                  lastTimedHoursRef.current = {
+                    startTime: formData.startTime || lastTimedHoursRef.current.startTime || '08:00',
+                    endTime: formData.endTime || lastTimedHoursRef.current.endTime || '15:00',
+                  };
+                }
                 const updated = preserveShiftTimesOnTypeChange(formData, nextType);
+                if (nextIsAllDay) {
+                  setTimeValidationError(false);
+                }
                 setFormData({
                   ...formData,
                   ...updated,
                   location: nextType,
+                  startTime: nextIsAllDay ? '' : (isAllDayType ? lastTimedHoursRef.current.startTime : updated.startTime),
+                  endTime: nextIsAllDay ? '' : (isAllDayType ? lastTimedHoursRef.current.endTime : updated.endTime),
                 });
               }}
               searchPlaceholder={t('shiftModal.searchPlaceholder')}

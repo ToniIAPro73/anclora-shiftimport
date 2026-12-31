@@ -30,10 +30,12 @@ describe('configurable shift type registry', () => {
     expect(resolveShiftTypeId('baja')).toBe('Baja');
   });
 
-  it('JT and company tokens are NOT universal semantics', () => {
+  it('JT is NOT universal semantics while DL and AJ default to Libre', () => {
     expect(resolveShiftTypeId('JT')).toBeNull();
-    expect(resolveShiftTypeId('DL')).toBeNull();
-    expect(resolveShiftTypeId('AJ')).toBeNull();
+    expect(resolveShiftTypeId('DL')).toBe('Libre');
+    expect(resolveShiftTypeId('AJ')).toBe('Libre');
+    expect(resolveShiftTypeId('DLV')).toBeNull();
+    expect(resolveShiftTypeId('AJ1')).toBeNull();
     expect(resolveShiftTypeId('OFF')).toBe('Libre');
     expect(resolveShiftTypeId('Regular')).toBe('Regular');
   });

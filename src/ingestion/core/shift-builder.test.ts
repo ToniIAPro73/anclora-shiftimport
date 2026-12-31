@@ -73,11 +73,13 @@ describe('buildShiftEntriesForDay', () => {
     expect(buildShiftEntriesForDay('2026-08-04', ['UNKNOWN'], mappings)).toEqual([]);
   });
 
-  it('treats company tokens as nothing unless the preset alias is loaded', () => {
-    expect(buildShiftEntriesForDay('2026-08-03', ['DL'])).toEqual([]);
-    mergeShiftTypeOverrides(SHIFT_TYPE_PRESET_EXAMPLE);
-    expect(summarize(buildShiftEntriesForDay('2026-08-03', ['DL']))).toEqual([
+  it('resolves DL and AJ to Libre without loading the preset', () => {
+    expect(buildShiftEntriesForDay('2026-08-03', ['DL'])).toMatchObject([
       { date: '2026-08-03', startTime: '', endTime: '', shiftType: 'Libre', isValid: true },
     ]);
+    expect(buildShiftEntriesForDay('2026-08-04', ['AJ'])).toMatchObject([
+      { date: '2026-08-04', startTime: '', endTime: '', shiftType: 'Libre', isValid: true },
+    ]);
+    expect(buildShiftEntriesForDay('2026-08-05', ['DLV'])).toEqual([]);
   });
 });

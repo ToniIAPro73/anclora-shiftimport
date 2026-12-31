@@ -16,10 +16,15 @@ import {
   parseRosterTable,
 } from '../../ingestion/tabular-assistant';
 import {
-  TYPE_A_FIXTURE_ITEMS,
+  TYPE_A_FIXTURE_ITEMS as BASE_TYPE_A_FIXTURE_ITEMS,
   TYPE_A_SELECTOR,
 } from '../../ingestion/fixtures/type-a.fixture';
 import { ProfileAssistantPanel, AssistantCompletion } from './ProfileAssistantPanel';
+
+// DL and AJ now default to Libre; substitute genuinely unknown codes to keep testing the unknown-code assistant flow.
+const TYPE_A_FIXTURE_ITEMS = BASE_TYPE_A_FIXTURE_ITEMS.map((item) => (
+  item.text === 'DL' ? { ...item, text: 'XX' } : item.text === 'AJ' ? { ...item, text: 'YY' } : item
+));
 
 setupLocalStorageMock();
 afterEach(cleanup);
@@ -111,8 +116,8 @@ describe('ProfileAssistantPanel', () => {
 
     // The picked row's cells reveal DL/AJ — asked now, not silently excluded.
     expect(onComplete).not.toHaveBeenCalled();
-    expect(screen.getByText('¿Qué turno representa DL?')).toBeTruthy();
-    expect(screen.getByText('¿Qué turno representa AJ?')).toBeTruthy();
+    expect(screen.getByText('¿Qué turno representa XX?')).toBeTruthy();
+    expect(screen.getByText('¿Qué turno representa YY?')).toBeTruthy();
 
     fireEvent.click(screen.getAllByText('Descanso')[0]);
     fireEvent.click(screen.getAllByText('Descanso')[1]);
@@ -131,10 +136,10 @@ describe('ProfileAssistantPanel', () => {
     const onComplete = vi.fn();
     renderPanel(questions, analysis, TYPE_A_SELECTOR, onComplete);
 
-    expect(screen.getByText('¿Qué turno representa DL?')).toBeTruthy();
-    expect(screen.getByText('¿Qué turno representa AJ?')).toBeTruthy();
+    expect(screen.getByText('¿Qué turno representa XX?')).toBeTruthy();
+    expect(screen.getByText('¿Qué turno representa YY?')).toBeTruthy();
 
-    // DL = rest (Libre). AJ = work: times are required before confirming.
+    // XX = rest (Libre). YY = work: times are required before confirming.
     fireEvent.click(screen.getAllByText('Descanso')[0]);
     fireEvent.click(screen.getAllByText('Turno de trabajo')[1]);
     expect((screen.getByText('Aplicar y continuar') as HTMLButtonElement).disabled).toBe(true);
@@ -144,11 +149,11 @@ describe('ProfileAssistantPanel', () => {
     fireEvent.click(screen.getByText('Aplicar y continuar'));
 
     expect(onComplete).toHaveBeenCalledTimes(1);
-    expect(resolveShiftTypeId('DL')).toBe('Libre');
-    expect(resolveShiftTypeId('AJ')).toBe('Regular');
+    expect(resolveShiftTypeId('XX')).toBe('Libre');
+    expect(resolveShiftTypeId('YY')).toBe('Regular');
     // The learned work code rebuilt its shift on the re-parse (GS-10).
     const result = onComplete.mock.calls[0][0] as AssistantCompletion;
-    expect(result.shifts.some((shift) => shift.rawText.includes('AJ') && shift.startTime === '08:00')).toBe(true);
+    expect(result.shifts.some((shift) => shift.rawText.includes('YY') && shift.startTime === '08:00')).toBe(true);
   });
 
   it('offers active custom shift types and excludes archived types', () => {

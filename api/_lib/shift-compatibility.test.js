@@ -37,7 +37,7 @@ describe('authoritative shift compatibility semantics', () => {
 
 describe('whole-day types carry no hours', () => {
   it('drops hours only for whole-day types', () => {
-    for (const type of ['Libre', 'Día libre', 'Vacaciones', 'VAC', 'Baja']) {
+    for (const type of ['Libre', 'Día libre', 'DL', 'AJ', 'Vacaciones', 'VAC', 'Baja']) {
       expect(isFullDayShiftType(type)).toBe(true);
       expect(withoutFullDayTimes({ shiftType: type, startTime: '08:00', endTime: '15:00' })).toMatchObject({ startTime: null, endTime: null });
     }
