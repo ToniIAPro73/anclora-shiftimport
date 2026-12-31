@@ -92,6 +92,12 @@ interface TeamRow {
   busy: boolean;
 }
 
+interface ConflictDetail {
+  date: string;
+  incoming: string;
+  existing: string;
+}
+
 interface PreviewEntry {
   row: TeamRow;
   /** Every row of the document for this employee, including rows already in CURRENT. */
@@ -100,6 +106,7 @@ interface PreviewEntry {
   newCount: number;
   conflictCount: number;
   unchangedCount: number;
+  conflictDetails: ConflictDetail[];
 }
 
 interface ImportOutcome {
@@ -701,6 +708,18 @@ export const TeamImportModal = ({
         const existing = await loadRemoteShifts(row.resolvedEmployeeId as string);
         const incoming = row.detected.shifts.map((shift) => toDomainShift(shift, sourceFormat));
         const report = classifyImportChanges(existing, incoming);
+        const formatShiftSummary = (shift: Shift): string => {
+          const type = normalizeShiftTypeLabel(shift.shiftType ?? shift.location ?? '') || 'Regular';
+          return shift.startTime && shift.endTime ? `${type} ${shift.startTime}–${shift.endTime}` : type;
+        };
+        const conflictDetails: ConflictDetail[] = report.changed.map((change) => {
+          const match = existing.find((item) => item.date === change.shift.date && (item.effectiveState ?? 'EFFECTIVE') === 'EFFECTIVE');
+          return {
+            date: change.shift.date,
+            incoming: formatShiftSummary(change.shift),
+            existing: match ? formatShiftSummary(match) : '—',
+          };
+        });
         return {
           row,
           allShifts: incoming,
@@ -708,6 +727,7 @@ export const TeamImportModal = ({
           newCount: report.new.length,
           conflictCount: report.changed.length,
           unchangedCount: report.unchanged.length,
+          conflictDetails,
         };
       }));
       setPreview(entries);
@@ -835,7 +855,12 @@ export const TeamImportModal = ({
       onImported();
     } catch (err) {
       console.error('Team import persistence failed', err);
-      setError(t('importConflict.importSaveFailed'));
+      const detail = err instanceof ApiError && err.code
+        ? ` (${err.code})`
+        : err instanceof ApiError && err.status
+          ? ` (HTTP ${err.status})`
+          : '';
+      setError(`${t('importConflict.importSaveFailed')}${detail}`);
     } finally {
       setImporting(false);
       onImportStateChange?.(false);
@@ -1271,18 +1296,31 @@ export const TeamImportModal = ({
                 <div
                   key={entry.row.key}
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
+                    display: 'grid',
+                    gap: '6px',
                     padding: '8px 12px',
                     borderRadius: '8px',
                     background: 'var(--panel-muted-bg)',
                     fontSize: '0.82rem',
+                    border: entry.conflictCount > 0 ? '1px solid color-mix(in srgb, var(--danger) 45%, transparent)' : undefined,
                   }}
                 >
-                  <span style={{ fontWeight: 700 }}>{entry.row.name}</span>
-                  <span style={{ color: 'var(--text-subtle)' }}>
-                    +{entry.newCount} · {entry.conflictCount > 0 ? `${entry.conflictCount} ⚠` : t('teamImport.previewUnchanged')}
-                  </span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                    <span style={{ fontWeight: 700 }}>{entry.row.name}</span>
+                    <span style={{ color: entry.conflictCount > 0 ? 'var(--danger)' : 'var(--text-subtle)', fontWeight: entry.conflictCount > 0 ? 700 : 400 }}>
+                      +{entry.newCount} · {entry.conflictCount > 0 ? `${entry.conflictCount} ⚠` : t('teamImport.previewUnchanged')}
+                    </span>
+                  </div>
+                  {entry.conflictDetails.length > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: '16px', display: 'grid', gap: '2px', color: 'var(--text-muted)', fontSize: '0.76rem' }} data-testid={`team-import-conflicts-${entry.row.key}`}>
+                      {entry.conflictDetails.map((detail) => (
+                        <li key={`${detail.date}-${detail.incoming}`}>
+                          <strong style={{ color: 'var(--text-primary)' }}>{detail.date}:</strong>{' '}
+                          {detail.existing} → {detail.incoming}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               ))}
             </div>
