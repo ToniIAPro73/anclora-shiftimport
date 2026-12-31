@@ -51,7 +51,7 @@ describe('StatisticsModal', () => {
   it('is a labelled dialog with month / year / target tabs', () => {
     renderModal();
     expect(screen.getByRole('dialog', { name: 'Estadísticas' })).toHaveAttribute('aria-modal', 'true');
-    expect(screen.getByRole('tab', { name: 'Mes seleccionado' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Mes' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Año 2026' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Objetivo anual' })).toBeInTheDocument();
   });
@@ -91,7 +91,7 @@ describe('StatisticsModal', () => {
 
   it('arrow keys move between tabs', () => {
     renderModal();
-    const month = screen.getByRole('tab', { name: 'Mes seleccionado' });
+    const month = screen.getByRole('tab', { name: 'Mes' });
     month.focus();
     fireEvent.keyDown(month, { key: 'ArrowRight' });
     expect(screen.getByRole('tab', { name: 'Año 2026' })).toHaveAttribute('aria-selected', 'true');

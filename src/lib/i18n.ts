@@ -563,7 +563,7 @@ const translations: Record<Locale, TranslationTree> = {
     statsModal: {
       title: 'Estadísticas',
       tabsLabel: 'Periodo de las estadísticas',
-      tabMonth: 'Mes seleccionado',
+      tabMonth: 'Mes',
       tabMonthShort: 'Mes',
       tabYearShort: 'Año',
       tabTargetShort: 'Objetivo',
@@ -3329,7 +3329,7 @@ const translations: Record<Locale, TranslationTree> = {
     statsModal: {
       title: 'Statistics',
       tabsLabel: 'Statistics period',
-      tabMonth: 'Selected month',
+      tabMonth: 'Month',
       tabMonthShort: 'Month',
       tabYearShort: 'Year',
       tabTargetShort: 'Target',
