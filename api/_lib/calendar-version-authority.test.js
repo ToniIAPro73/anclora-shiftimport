@@ -63,9 +63,10 @@ describe('day-scoped published schedule authority', () => {
     expect(statsQuery.text).toContain('newer.version_number > current_version.version_number');
     expect(statsQuery.text).toContain("newer.status IN ('PUBLISHED', 'LOCKED', 'COMPLETED')");
     expect(statsQuery.text).toContain('newer.schedule_id = current_version.schedule_id');
-    expect(statsQuery.text).toContain('newer_assignment.schedule_version_id = newer.id');
-    expect(statsQuery.text).toContain('newer_assignment.employee_id = shifts.employee_id');
-    expect(statsQuery.text).toContain('newer_assignment.date = shifts.date');
+    expect(statsQuery.text).toContain('newer_shift.schedule_version_id = newer.id');
+    expect(statsQuery.text).toContain('newer_shift.employee_id = shifts.employee_id');
+    expect(statsQuery.text).toContain('newer_shift.date = shifts.date');
+    expect(statsQuery.text).toContain("newer_shift.effective_state = 'EFFECTIVE'");
     expect(statsQuery.text).toContain('schedule_version_id IS NULL');
   });
 
