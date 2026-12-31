@@ -50,8 +50,8 @@ describe('WeeklyBreakdownModal via StatisticsModal', () => {
     expect(screen.getByTestId('weekly-stats-month')).toHaveTextContent('Enero 2027');
     expect(screen.getByTestId('weekly-stats-partial-1')).toHaveTextContent('Parcial');
     expect(screen.getByTestId('weekly-stats-total-1')).toHaveTextContent('8 h');
-    expect(screen.getByTestId('weekly-stats-total-2')).toHaveTextContent('12 h');
-    expect(screen.getByTestId('weekly-stats-month-total')).toHaveTextContent('20 h');
+    expect(screen.getByTestId('weekly-stats-total-2')).toHaveTextContent('8 h');
+    expect(screen.getByTestId('weekly-stats-month-total')).toHaveTextContent('16 h');
 
     // Escape closes only the weekly breakdown modal, preserving StatisticsModal.
     fireEvent.keyDown(screen.getByTestId('weekly-breakdown-modal'), { key: 'Escape' });

@@ -961,28 +961,17 @@ export async function getEffectiveStats(sql, ctx, employeeId, year, { today = ge
   const monthStats = monthPrefix
     ? (() => {
       const options = { from: `${monthPrefix}-01`, to: `${monthPrefix}-31` };
-      const rawCurrent = computeEffectiveStats(rowsWithAudit, { ...options, today });
+      // Include today in realized monthly hours so the current day never falls
+      // into a gap between realized (< today) and planned future (>= tomorrow).
+      const nextDay = shiftOperationalDate(today, 1);
+      const rawCurrent = computeEffectiveStats(rowsWithAudit, { ...options, today: nextDay });
       const current = {
         ...rawCurrent,
         total: applyEmployeeStatisticsPolicy(rawCurrent.total, target?.includedShiftTypes),
         realized: applyEmployeeStatisticsPolicy(rawCurrent.realized, target?.includedShiftTypes),
         planned: applyEmployeeStatisticsPolicy(rawCurrent.planned, target?.includedShiftTypes),
       };
-      // “Planned future (rest of month)” excludes today while realized hours
-      // and annual projections keep the shared effective-calendar boundary.
-      const rawFuture = computeEffectiveStats(rowsWithAudit, { ...options, today: shiftOperationalDate(today, 1) });
-      const future = {
-        ...rawFuture,
-        total: applyEmployeeStatisticsPolicy(rawFuture.total, target?.includedShiftTypes),
-        realized: applyEmployeeStatisticsPolicy(rawFuture.realized, target?.includedShiftTypes),
-        planned: applyEmployeeStatisticsPolicy(rawFuture.planned, target?.includedShiftTypes),
-      };
-      return {
-        ...current,
-        planned: future.planned,
-        plannedProvisionalReviewDays: future.plannedProvisionalReviewDays,
-        plannedProvisionalReviewMinutes: future.plannedProvisionalReviewMinutes,
-      };
+      return current;
     })()
     : null;
   const summary = { ...stats };

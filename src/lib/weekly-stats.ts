@@ -137,8 +137,11 @@ export function computeMonthlyWeeklyBreakdown(
     const bucket = applyEmployeeStatisticsPolicy(rawStats.total, includedShiftTypes);
     const byTypeMap = extractWorkedByType(rawStats.total);
     const byType = sortTypeTotals(byTypeMap);
-    // Sum the displayed shift-type rows so each week total always matches its breakdown.
-    const weekTotal = byType.reduce((sum, entry) => sum + entry.minutes, 0);
+    // Extras remain visible per week, but weekly/monthly totals exclude them
+    // so they match the Regular monthly total exactly.
+    const weekTotal = byType
+      .filter((entry) => entry.type.toLowerCase() !== 'extras')
+      .reduce((sum, entry) => sum + entry.minutes, 0);
     const hasData = rawStats.calendarRows > 0
       || weekTotal > 0
       || bucket.absenceMinutes > 0

@@ -338,20 +338,16 @@ export function StatisticsModal({
   const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
   const local = useMemo<StatsData | null>(() => {
     if (employeeId || !isOpen) return null;
-    const rawMonthStats = computeEffectiveStats(localMonthShifts ?? [], { from: `${monthPrefix}-01`, to: `${monthPrefix}-31`, today });
+    // Include today in realized monthly hours so the current day never falls
+    // into a gap between realized (< today) and planned future (>= tomorrow).
+    const nextDay = shiftOperationalDate(today, 1);
+    const rawMonthStats = computeEffectiveStats(localMonthShifts ?? [], {
+      from: `${monthPrefix}-01`, to: `${monthPrefix}-31`, today: nextDay,
+    });
     const monthStats = {
       ...rawMonthStats,
       realized: applyEmployeeStatisticsPolicy(rawMonthStats.realized, target?.includedShiftTypes),
       planned: applyEmployeeStatisticsPolicy(rawMonthStats.planned, target?.includedShiftTypes),
-    };
-    // The monthly card says "rest of the month", so its bucket starts tomorrow.
-    // Keep realized hours and annual projections on their existing boundaries.
-    const rawMonthFutureStats = computeEffectiveStats(localMonthShifts ?? [], {
-      from: `${monthPrefix}-01`, to: `${monthPrefix}-31`, today: shiftOperationalDate(today, 1),
-    });
-    const monthFutureStats = {
-      ...rawMonthFutureStats,
-      planned: applyEmployeeStatisticsPolicy(rawMonthFutureStats.planned, target?.includedShiftTypes),
     };
     const rawYearStats = computeEffectiveStats(localYearShifts ?? [], { from: `${year}-01-01`, to: `${year}-12-31`, today });
     const yearStats = {
@@ -362,9 +358,9 @@ export function StatisticsModal({
     return {
       month: {
         realized: monthStats.realized,
-        planned: monthFutureStats.planned,
+        planned: monthStats.planned,
         realizedProvisionalReviewDays: monthStats.realizedProvisionalReviewDays,
-        plannedProvisionalReviewDays: monthFutureStats.plannedProvisionalReviewDays,
+        plannedProvisionalReviewDays: monthStats.plannedProvisionalReviewDays,
       },
       year: { realized: yearStats.realized, planned: yearStats.planned, provisionalReviewDays: yearStats.provisionalReviewDays },
       calendarRows: yearStats.calendarRows,

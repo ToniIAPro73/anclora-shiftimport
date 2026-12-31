@@ -66,11 +66,12 @@ describe('computeMonthlyWeeklyBreakdown', () => {
     const monthly = computeEffectiveStats(shifts, { from: '2027-01-01', to: '2027-01-31', today: '2027-01-15' });
 
     expect(breakdown.hasData).toBe(true);
-    expect(breakdown.totalMinutes).toBe(monthly.total.effectiveMinutes);
-    expect(breakdown.weeks.reduce((sum, w) => sum + w.totalMinutes, 0)).toBe(monthly.total.effectiveMinutes);
+    // Weekly/monthly totals exclude Extras while keeping them visible in byType.
+    expect(breakdown.totalMinutes).toBe(monthly.total.regularMinutes);
+    expect(breakdown.weeks.reduce((sum, w) => sum + w.totalMinutes, 0)).toBe(monthly.total.regularMinutes);
     expect(breakdown.weeks[0].totalMinutes).toBe(480);
     expect(breakdown.weeks[0].byType).toEqual([{ type: 'Regular', minutes: 480 }]);
-    expect(breakdown.weeks[1].totalMinutes).toBe(750);
+    expect(breakdown.weeks[1].totalMinutes).toBe(480);
     expect(breakdown.weeks[1].byType).toEqual([
       { type: 'Regular', minutes: 480 },
       { type: 'Extras', minutes: 270 },

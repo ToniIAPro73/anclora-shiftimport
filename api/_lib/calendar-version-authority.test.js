@@ -91,7 +91,7 @@ describe('day-scoped published schedule authority', () => {
       organizationId: 'org-1', role: 'ADMIN', employeeId: null,
     }, 'employee-1', 2026, { today: '2026-10-23', month: 10 });
 
-    expect(result.monthStats.realized.effectiveMinutes).toBe(0);
+    expect(result.monthStats.realized.effectiveMinutes).toBe(8 * 60);
     expect(result.monthStats.planned.effectiveMinutes).toBe(6 * 8 * 60);
     expect(result.planned.effectiveMinutes).toBe(7 * 8 * 60);
   });

@@ -272,7 +272,7 @@ describe('StatisticsModal', () => {
       ],
     });
     expect(screen.getByText('Horas efectivas hasta hoy')).toBeInTheDocument();
-    expect(screen.getByTestId('eff-month-effective')).toHaveTextContent('7 h');
+    expect(screen.getByTestId('eff-month-effective')).toHaveTextContent('15 h');
     expect(screen.getByTestId('eff-month-planned')).toHaveTextContent('Planificado futuro (resto del mes)');
     expect(screen.getByTestId('eff-month-planned')).toHaveTextContent('5 h');
     expect(screen.getByTestId('eff-month-effective')).not.toHaveTextContent('12 h');
