@@ -946,7 +946,10 @@ export async function getEffectiveStats(sql, ctx, employeeId, year, { today = ge
     ORDER BY created_at ASC
   `;
   const rowsWithAudit = attachAuditCurrentEvidence(rows, auditChanges);
-  const rawStats = computeEffectiveStats(rowsWithAudit, { from, to, today });
+  // Single boundary across year and month stats: realized includes today (<= today),
+  // planned starts tomorrow (>= today + 1).
+  const nextDay = shiftOperationalDate(today, 1);
+  const rawStats = computeEffectiveStats(rowsWithAudit, { from, to, today: nextDay });
   const stats = {
     ...rawStats,
     total: applyEmployeeStatisticsPolicy(rawStats.total, target?.includedShiftTypes),
@@ -961,9 +964,6 @@ export async function getEffectiveStats(sql, ctx, employeeId, year, { today = ge
   const monthStats = monthPrefix
     ? (() => {
       const options = { from: `${monthPrefix}-01`, to: `${monthPrefix}-31` };
-      // Include today in realized monthly hours so the current day never falls
-      // into a gap between realized (< today) and planned future (>= tomorrow).
-      const nextDay = shiftOperationalDate(today, 1);
       const rawCurrent = computeEffectiveStats(rowsWithAudit, { ...options, today: nextDay });
       const current = {
         ...rawCurrent,

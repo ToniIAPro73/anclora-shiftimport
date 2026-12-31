@@ -349,7 +349,7 @@ export function StatisticsModal({
       realized: applyEmployeeStatisticsPolicy(rawMonthStats.realized, target?.includedShiftTypes),
       planned: applyEmployeeStatisticsPolicy(rawMonthStats.planned, target?.includedShiftTypes),
     };
-    const rawYearStats = computeEffectiveStats(localYearShifts ?? [], { from: `${year}-01-01`, to: `${year}-12-31`, today });
+    const rawYearStats = computeEffectiveStats(localYearShifts ?? [], { from: `${year}-01-01`, to: `${year}-12-31`, today: nextDay });
     const yearStats = {
       ...rawYearStats,
       realized: applyEmployeeStatisticsPolicy(rawYearStats.realized, target?.includedShiftTypes),

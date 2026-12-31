@@ -6,7 +6,7 @@
 .stats-modal__panel { display: grid; gap: 14px; animation: modal-panel-in 0.18s ease both; }
 .stats-modal__provisional { margin: -4px 0 0; color: var(--text-muted); font-size: 0.82rem; line-height: 1.45; }
 .stats-modal__actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.stats-modal__week-trigger {
+button.eff-button.stats-modal__week-trigger {
   min-height: 44px;
   padding: 0 16px;
   display: inline-flex;
@@ -20,7 +20,7 @@
   font-weight: 700;
   cursor: pointer;
 }
-.stats-modal__week-trigger:hover {
+button.eff-button.stats-modal__week-trigger:hover {
   background: color-mix(in srgb, var(--color-gold) 18%, var(--glass-bg));
 }
 @media (max-width: 640px) {
@@ -42,6 +42,7 @@
 }
 .weekly-stats__month { color: var(--text-primary); font-size: 0.98rem; font-weight: 800; }
 .weekly-stats__month-total { color: var(--color-gold); font-size: 0.9rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.weekly-stats__note { margin: -4px 2px 0; color: var(--text-subtle); font-size: 0.78rem; line-height: 1.4; }
 .weekly-stats__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .weekly-stats__card {
   display: grid;

@@ -99,6 +99,9 @@ export function WeeklyBreakdownModal({
             </span>
           )}
         </div>
+        {breakdown && breakdown.byType.some((entry) => entry.type.toLowerCase() === 'extras') && (
+          <p className="weekly-stats__note" role="note">{t('statsModal.weeklyNote')}</p>
+        )}
 
         {loading && !breakdown?.hasData && (
           <p role="status" className="eff-contract__empty">{t('statsModal.loading')}</p>

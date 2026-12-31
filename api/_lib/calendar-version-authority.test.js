@@ -93,6 +93,6 @@ describe('day-scoped published schedule authority', () => {
 
     expect(result.monthStats.realized.effectiveMinutes).toBe(8 * 60);
     expect(result.monthStats.planned.effectiveMinutes).toBe(6 * 8 * 60);
-    expect(result.planned.effectiveMinutes).toBe(7 * 8 * 60);
+    expect(result.planned.effectiveMinutes).toBe(6 * 8 * 60);
   });
 });
