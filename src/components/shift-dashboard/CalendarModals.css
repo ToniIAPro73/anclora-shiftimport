@@ -204,13 +204,13 @@ button.eff-button.stats-modal__week-trigger:hover {
 .recon-row__status--pending { color: var(--color-gold); background: color-mix(in srgb, var(--color-gold) 12%, transparent); }
 .recon-row__status--resolved { color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
 .recon-row__actions { display: flex; gap: 8px; justify-content: flex-end; }
-.eff-button--icon { width: 36px; padding: 0; justify-content: center; color: var(--color-gold); }
+.eff-button--icon { width: 44px; min-height: 44px; padding: 0; justify-content: center; color: var(--color-gold); }
 .eff-button:hover { background: var(--shift-badge-hover-bg); }
 .eff-button--primary:hover { background: color-mix(in srgb, var(--color-gold) 88%, white); }
 .recon-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--glass-border); }
 .recon-pager__range { color: var(--text-muted); font-size: 0.84rem; font-weight: 700; }
 .recon-pager__pages { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
-.recon-pager__pages .eff-button { align-self: center; width: 34px; min-height: 34px; padding: 0; justify-content: center; }
+.recon-pager__pages .eff-button { align-self: center; width: 44px; min-height: 44px; padding: 0; justify-content: center; }
 .recon-pager__page.is-current { background: color-mix(in srgb, var(--color-gold) 16%, transparent); border-color: var(--color-gold); color: var(--text-primary); pointer-events: none; }
 
 /* Annual target (configured): compact composition so it fits a desktop modal without vertical scroll. */
@@ -247,7 +247,7 @@ button.eff-button.stats-modal__week-trigger:hover {
   .recon-row__reason { grid-column: 1 / -1; margin-top: 0; }
   .recon-row__cell::before { content: attr(data-label); display: block; color: var(--text-subtle); font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
   .recon-row__actions { grid-column: 1 / -1; justify-content: stretch; }
-  .recon-row__actions .eff-button:first-child { flex: 1 1 auto; justify-content: center; min-height: 40px; }
+  .recon-row__actions .eff-button:first-child { flex: 1 1 auto; justify-content: center; min-height: 44px; }
   .recon-pager { justify-content: center; }
 }
 
