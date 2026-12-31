@@ -92,10 +92,15 @@ interface TeamRow {
   busy: boolean;
 }
 
+type ConflictChoice = 'keep-existing' | 'use-incoming';
+
 interface ConflictDetail {
+  key: string;
   date: string;
   incoming: string;
   existing: string;
+  existingShift: Shift | null;
+  incomingShift: Shift;
 }
 
 interface PreviewEntry {
@@ -181,7 +186,7 @@ export const TeamImportModal = ({
   isImporting = false,
   onImportStateChange,
 }: TeamImportModalProps) => {
-  const { t, tl } = useI18n();
+  const { locale, t, tl } = useI18n();
   const defaultImportAreaId = currentAreaId ?? (areas.length === 1 ? areas[0].id : null);
   const [step, setStep] = useState<Step>('upload');
   const [error, setError] = useState('');
@@ -201,6 +206,7 @@ export const TeamImportModal = ({
     ambiguous: rows.filter((row) => row.status === 'ambiguous').length,
   }), [rows]);
   const [preview, setPreview] = useState<PreviewEntry[]>([]);
+  const [conflictChoices, setConflictChoices] = useState<Record<string, ConflictChoice>>({});
   // Future rows are published automatically (no consent step); the server keeps them as a draft when it cannot publish.
   const futureImportDecision: FutureImportDecision = 'historical-and-auto-publish';
   const [outcomes, setOutcomes] = useState<ImportOutcome[]>([]);
@@ -713,11 +719,14 @@ export const TeamImportModal = ({
           return shift.startTime && shift.endTime ? `${type} ${shift.startTime}–${shift.endTime}` : type;
         };
         const conflictDetails: ConflictDetail[] = report.changed.map((change) => {
-          const match = existing.find((item) => item.date === change.shift.date && (item.effectiveState ?? 'EFFECTIVE') === 'EFFECTIVE');
+          const match = existing.find((item) => item.date === change.shift.date && (item.effectiveState ?? 'EFFECTIVE') === 'EFFECTIVE') ?? null;
           return {
+            key: `${row.key}|${change.shift.date}`,
             date: change.shift.date,
             incoming: formatShiftSummary(change.shift),
             existing: match ? formatShiftSummary(match) : '—',
+            existingShift: match,
+            incomingShift: change.shift,
           };
         });
         return {
@@ -731,6 +740,7 @@ export const TeamImportModal = ({
         };
       }));
       setPreview(entries);
+      setConflictChoices({});
       setStep('preview');
     } catch (err) {
       console.error('Failed to build team import preview', err);
@@ -746,8 +756,6 @@ export const TeamImportModal = ({
     }
     const decision = decisionOverride ?? futureImportDecision;
     const planMode = decisionIncludesFuture(decision);
-    // Plan decision: the plan is the WHOLE document (existing rows are recognised server-side, never duplicated).
-    const rowsOf = (entry: PreviewEntry) => (planMode ? entry.allShifts : entry.newShifts);
     onImportStateChange?.(true);
     setImporting(true);
     const results: ImportOutcome[] = [];
@@ -759,8 +767,20 @@ export const TeamImportModal = ({
     // Import row(s).
     const monthNames = tl('calendar.months');
     const fileFingerprint = sourceFile ? await fingerprintFile(sourceFile) : undefined;
-
     const cutoff = getOperationalDate();
+    const resolveConflictChoice = (entry: PreviewEntry, date: string): ConflictChoice | null => {
+      const detail = entry.conflictDetails.find((item) => item.date === date);
+      if (!detail) return null;
+      return conflictChoices[detail.key] ?? 'keep-existing';
+    };
+    const rowsOf = (entry: PreviewEntry) => {
+      const base = planMode ? entry.allShifts : entry.newShifts;
+      return base.filter((shift) => {
+        const choice = resolveConflictChoice(entry, shift.date);
+        // When keeping the DB shift on a conflict, omit the incoming shift so the server never overwrites it.
+        return choice !== 'keep-existing';
+      });
+    };
     const temporalCounts = splitImportByOperationalDate(preview.flatMap(rowsOf), cutoff);
     const hasFutureData = temporalCounts.future.length > 0;
     const submitted = preview.flatMap((entry) => rowsOf(entry)
@@ -802,8 +822,13 @@ export const TeamImportModal = ({
         futureConsent: decision === 'historical-and-auto-publish' ? 'historical-and-auto-publish' : 'historical-and-plan',
         weekStart: getPlannerWeekStartPreference(),
       });
-      // Only rows that are NEW for the calendar get planning drafts; rows that already exist are recognised, not duplicated.
-      const newKeys = new Set(preview.flatMap((entry) => entry.newShifts.map((shift) => `${entry.row.resolvedEmployeeId}|${shift.date}`)));
+      // Only rows that are NEW for the calendar (or explicitly resolved to use the file) get planning drafts.
+      const newKeys = new Set(preview.flatMap((entry) => [
+        ...entry.newShifts.map((shift) => `${entry.row.resolvedEmployeeId}|${shift.date}`),
+        ...entry.conflictDetails
+          .filter((detail) => conflictChoices[detail.key] === 'use-incoming')
+          .map((detail) => `${entry.row.resolvedEmployeeId}|${detail.date}`),
+      ]));
       const submittedFutureCount = submitted.filter((shift) => shift.date >= cutoff && newKeys.has(`${shift.employeeId}|${shift.date}`)).length;
       const persistedFutureCount = futureResult.future.createdAssignmentCount
         + futureResult.future.existingAssignmentCount;
@@ -882,6 +907,10 @@ export const TeamImportModal = ({
     ignored: sheetSummaries.filter((s) => s.status !== 'processed').length,
     errors: rowDiagnostics.length,
   };
+  const totalConflicts = preview.flatMap((entry) => entry.conflictDetails);
+  const unresolvedConflictCount = totalConflicts.filter((detail) => !conflictChoices[detail.key]).length;
+  const resolvedIncomingConflictCount = totalConflicts.filter((detail) => conflictChoices[detail.key] === 'use-incoming').length;
+  const hasImportableAction = totals.created > 0 || resolvedIncomingConflictCount > 0;
   const failedOutcomes = outcomes.filter((outcome) => !outcome.ok);
 
   return (
@@ -1312,23 +1341,59 @@ export const TeamImportModal = ({
                     </span>
                   </div>
                   {entry.conflictDetails.length > 0 && (
-                    <ul style={{ margin: 0, paddingLeft: '16px', display: 'grid', gap: '2px', color: 'var(--text-muted)', fontSize: '0.76rem' }} data-testid={`team-import-conflicts-${entry.row.key}`}>
-                      {entry.conflictDetails.map((detail) => (
-                        <li key={`${detail.date}-${detail.incoming}`}>
-                          <strong style={{ color: 'var(--text-primary)' }}>{detail.date}:</strong>{' '}
-                          {detail.existing} → {detail.incoming}
-                        </li>
-                      ))}
+                    <ul style={{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: '6px', color: 'var(--text-muted)', fontSize: '0.78rem' }} data-testid={`team-import-conflicts-${entry.row.key}`}>
+                      {entry.conflictDetails.map((detail) => {
+                        const selected = conflictChoices[detail.key] ?? null;
+                        return (
+                          <li key={detail.key} style={{ display: 'grid', gap: '6px', padding: '8px', borderRadius: '6px', background: 'var(--glass-bg)', border: selected ? '1px solid var(--border-soft)' : '1px solid color-mix(in srgb, var(--danger) 50%, var(--border-soft))' }}>
+                            <div>
+                              <strong style={{ color: 'var(--text-primary)' }}>{detail.date}:</strong>{' '}
+                              {selected
+                                ? (locale === 'en' ? 'Selected' : 'Decisión tomada')
+                                : (locale === 'en' ? 'Choose which shift to keep' : 'Elige qué turno dejar como válido')}
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                              <button
+                                type="button"
+                                className={selected === 'keep-existing' ? 'btn-gold' : 'btn-outline'}
+                                onClick={() => setConflictChoices((current) => ({ ...current, [detail.key]: 'keep-existing' }))}
+                                style={{ padding: '6px 10px', fontSize: '0.76rem', fontWeight: 700, minHeight: '34px' }}
+                                aria-pressed={selected === 'keep-existing'}
+                                data-testid={`conflict-keep-${detail.key}`}
+                              >
+                                {locale === 'en' ? `Keep DB: ${detail.existing}` : `Mantener BD: ${detail.existing}`}
+                              </button>
+                              <button
+                                type="button"
+                                className={selected === 'use-incoming' ? 'btn-gold' : 'btn-outline'}
+                                onClick={() => setConflictChoices((current) => ({ ...current, [detail.key]: 'use-incoming' }))}
+                                style={{ padding: '6px 10px', fontSize: '0.76rem', fontWeight: 700, minHeight: '34px' }}
+                                aria-pressed={selected === 'use-incoming'}
+                                data-testid={`conflict-incoming-${detail.key}`}
+                              >
+                                {locale === 'en' ? `Use file: ${detail.incoming}` : `Usar archivo: ${detail.incoming}`}
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
               ))}
             </div>
+            {unresolvedConflictCount > 0 && (
+              <p role="status" data-testid="team-import-pending-conflicts" style={{ margin: 0, fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-gold)' }}>
+                {locale === 'en'
+                  ? `Resolve ${unresolvedConflictCount} conflict(s) before importing.`
+                  : `Resuelve ${unresolvedConflictCount} conflicto(s) antes de importar.`}
+              </p>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', paddingTop: '6px' }}>
               <button type="button" className="btn-outline" disabled={interactionLocked} onClick={() => setStep('select')} style={{ padding: '10px 18px', fontWeight: 700 }}>
                 {t('teamImport.back')}
               </button>
-              <button type="button" className="btn-gold" disabled={interactionLocked || totals.created === 0} aria-busy={interactionLocked} onClick={() => void handleConfirmImport()} style={{ padding: '10px 18px', fontWeight: 800, cursor: interactionLocked ? 'wait' : undefined }}>
+              <button type="button" className="btn-gold" disabled={interactionLocked || !hasImportableAction || unresolvedConflictCount > 0} aria-busy={interactionLocked} onClick={() => void handleConfirmImport()} style={{ padding: '10px 18px', fontWeight: 800, cursor: interactionLocked ? 'wait' : undefined }}>
                 {interactionLocked ? t('importModal.importing') : t('teamImport.confirmImport')}
               </button>
             </div>
