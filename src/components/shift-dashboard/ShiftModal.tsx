@@ -250,6 +250,7 @@ export const ShiftModal = ({
   };
 
   const fieldLabelStyle = { display: 'block', fontSize: '0.75rem', fontWeight: '700', marginBottom: 'var(--space-xs)', textTransform: 'uppercase', color: 'var(--color-accent)' } as const;
+  const hasPresetDate = Boolean(editingShift || defaultDate);
 
   return (
     <ModalShell
@@ -258,7 +259,7 @@ export const ShiftModal = ({
       title={editingShift ? t('shiftModal.titleEdit') : t('shiftModal.titleNew')}
       closeAriaLabel={t('common.close')}
       maxWidth="520px"
-      initialFocus="input[type='date']"
+      initialFocus={hasPresetDate ? undefined : "input[type='date']"}
       // Fixed header + one scroll region + footer actions: title, close, «Confirm» and «Delete» stay reachable on short phones and
       // with the keyboard open (the card never scrolls as a whole).
       workspace

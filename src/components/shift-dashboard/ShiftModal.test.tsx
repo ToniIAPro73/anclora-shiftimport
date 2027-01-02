@@ -345,6 +345,22 @@ describe('ShiftModal failure and retry without duplicate action (UXR-F3-M04 / CX
     fireEvent.click(screen.getByRole('button', { name: /Confirmar/i }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ date: '2026-12-16', startTime: '', endTime: '' }));
   });
+
+  it('does not auto-focus the date picker when adding or editing a shift for a specific day', () => {
+    const { rerender } = render(
+      <I18nProvider>
+        <ShiftModal isOpen editingShift={null} defaultDate="2027-01-13" onClose={() => {}} onSave={() => {}} />
+      </I18nProvider>,
+    );
+    expect(document.activeElement).not.toBe(document.querySelector('input[type="date"]'));
+
+    rerender(
+      <I18nProvider>
+        <ShiftModal isOpen editingShift={draftManualShift} onClose={() => {}} onSave={() => {}} />
+      </I18nProvider>,
+    );
+    expect(document.activeElement).not.toBe(document.querySelector('input[type="date"]'));
+  });
 });
 
 describe('ShiftModal mobile layout contract', () => {
